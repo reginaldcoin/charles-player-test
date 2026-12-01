@@ -44,6 +44,7 @@ import {
   sampleFingerprint,
 } from "./fingerprint";
 import bowskullUrl from "./assets/bowskull.png";
+import { APP_VERSION } from "./version";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -298,6 +299,43 @@ function SkullBow() {
       className="h-[44px] w-[44px] shrink-0"
       style={{ imageRendering: "pixelated" }}
     />
+  );
+}
+
+/** The start screen: the first thing every fresh startup shows — a white
+ *  field, the house mark, and one call to action. The whole screen is the
+ *  button (the same full-area tap target the PLAY veil used): PRESS START
+ *  is the user gesture that lets playback begin, so it doubles as the
+ *  audio unlock gate. The build version rides the bottom edge. */
+function StartScreen({ onStart }: { onStart: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onStart}
+      aria-label="Press start: enter the endless Charles Hamilton music player"
+      className="fixed inset-0 z-50 flex w-full flex-col items-center justify-center bg-white text-black"
+    >
+      <img
+        src={bowskullUrl}
+        alt=""
+        aria-hidden
+        className="h-[180px] w-[180px] sm:h-[230px] sm:w-[230px]"
+        style={{ imageRendering: "pixelated" }}
+      />
+      <span className="font-pixel mt-10 block text-center text-[13px] leading-[2.1] sm:text-[16px]">
+        THE ENDLESS
+        <br />
+        CHARLES HAMILTON
+        <br />
+        MUSIC PLAYER
+      </span>
+      <span className="font-pixel mt-14 block text-[18px] sm:text-[24px]">
+        PRESS START
+      </span>
+      <span className="font-pixel absolute bottom-5 left-0 right-0 text-center text-[9px]">
+        {APP_VERSION}
+      </span>
+    </button>
   );
 }
 
@@ -739,6 +777,7 @@ export function App() {
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const idleTimerRef = useRef<number>(0);
 
+  const [booted, setBooted] = useState(false);
   const [started, setStarted] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [nowIdx, setNowIdx] = useState(-1);
@@ -1758,6 +1797,15 @@ export function App() {
     }
   }, [ensureAudio, loadTrack, pickNext, requestWakeLock]);
 
+  // PRESS START on the start screen: dismiss it into the player. On the
+  // player home the tap is also the playback gesture, so it runs the
+  // engine start; on a song page it only dismisses, leaving that page's
+  // own play flow untouched.
+  const pressStart = useCallback(() => {
+    setBooted(true);
+    if (view === "player") startPlayback();
+  }, [view, startPlayback]);
+
   // PREVIOUS: step back one track in this session's play order. The
   // in-flight play settles exactly the way NEXT settles it (reportPlay
   // first), and loadTrack is told not to push the track being left —
@@ -2553,6 +2601,8 @@ export function App() {
       onPointerDown={pokeActivity}
     >
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
+
+      {!booted && <StartScreen onStart={pressStart} />}
 
       {/* Masthead — an NES container title bar: the site's own frame */}
       <header className="px-4 pt-4">
