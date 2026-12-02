@@ -43,7 +43,7 @@ import {
   getFingerprint,
   sampleFingerprint,
 } from "./fingerprint";
-import bowskullUrl from "./assets/bowskull.png";
+import { PixelSkull } from "./PixelSkull";
 import { APP_VERSION } from "./version";
 
 // ---------------------------------------------------------------------------
@@ -289,38 +289,39 @@ function isCharlesBirthday(d: Date): boolean {
   return d.getMonth() === 10 && d.getDate() === 10;
 }
 
-/** The skullbow: the house mark (bowskull.png), rendered pixelated. Decorative. */
+/** The skullbow: the house mark on the pixel system, quietly shedding
+ *  a pixel now and then. Decorative. */
 function SkullBow() {
   return (
-    <img
-      src={bowskullUrl}
-      alt=""
-      aria-hidden
-      className="h-[44px] w-[44px] shrink-0"
-      style={{ imageRendering: "pixelated" }}
-    />
+    <PixelSkull grid={44} ambient className="h-[44px] w-[44px] shrink-0" />
   );
 }
 
 /** The start screen: the first thing every fresh startup shows — a white
- *  field, the house mark, and one call to action. The whole screen is the
- *  button (the same full-area tap target the PLAY veil used): PRESS START
- *  is the user gesture that lets playback begin, so it doubles as the
- *  audio unlock gate. The build version rides the bottom edge. */
+ *  field, the house mark, and one call to action, with ZONE 00 riding
+ *  the top right. The whole screen is the button (the same full-area
+ *  tap target the PLAY veil used): PRESS START is the user gesture
+ *  that lets playback begin, so it doubles as the audio unlock gate.
+ *  The press plays the bowskull's pixel dissolve first, then the
+ *  screen hands over to the player. The build version, read from
+ *  package.json, rides the bottom edge in the house pink. */
 function StartScreen({ onStart }: { onStart: () => void }) {
+  const [leaving, setLeaving] = useState(false);
   return (
     <button
       type="button"
-      onClick={onStart}
+      onClick={() => setLeaving(true)}
       aria-label="Press start: enter the endless Charles Hamilton music player"
       className="fixed inset-0 z-50 flex w-full flex-col items-center justify-center bg-white text-black"
     >
-      <img
-        src={bowskullUrl}
-        alt=""
-        aria-hidden
+      <span className="font-pixel absolute right-5 top-5 text-[13px] sm:text-[16px]">
+        ZONE 00
+      </span>
+      <PixelSkull
+        grid={100}
+        dissolve={leaving}
+        onDissolved={onStart}
         className="h-[180px] w-[180px] sm:h-[230px] sm:w-[230px]"
-        style={{ imageRendering: "pixelated" }}
       />
       <span className="font-pixel mt-10 block text-center text-[13px] leading-[2.1] sm:text-[16px]">
         THE ENDLESS
@@ -332,7 +333,10 @@ function StartScreen({ onStart }: { onStart: () => void }) {
       <span className="font-pixel mt-14 block text-[18px] sm:text-[24px]">
         PRESS START
       </span>
-      <span className="font-pixel absolute bottom-5 left-0 right-0 text-center text-[9px]">
+      <span
+        className="font-pixel absolute bottom-5 left-0 right-0 text-center text-[9px]"
+        style={{ color: "#FF69B4" }}
+      >
         {APP_VERSION}
       </span>
     </button>

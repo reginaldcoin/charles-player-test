@@ -1417,7 +1417,7 @@ export const Actions = {
         agg.finishes + 100;
       const milestones = [
         {
-          label: "CATALOG DEPTH — DISTINCT TRACKS FINISHED",
+          label: "NEXT MILESTONE — CATALOG DEPTH (DISTINCT TRACKS FINISHED)",
           current: agg.depth,
           target: nextDepth,
           unit: "tracks",
