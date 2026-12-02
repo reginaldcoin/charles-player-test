@@ -289,11 +289,19 @@ function isCharlesBirthday(d: Date): boolean {
   return d.getMonth() === 10 && d.getDate() === 10;
 }
 
-/** The skullbow: the house mark on the pixel system, quietly shedding
- *  a pixel now and then. Decorative. */
-function SkullBow() {
+/** The logo: the bowskull on the pixel system, living in the
+ *  masthead. It comes back the way it left: when the player is
+ *  entered, its pixels fly in and settle, and from then on it runs
+ *  its slow cycle, dissolving away and reassembling every so often.
+ *  Decorative. */
+function Logo({ entered }: { entered: boolean }) {
   return (
-    <PixelSkull grid={44} ambient className="h-[44px] w-[44px] shrink-0" />
+    <PixelSkull
+      grid={44}
+      assemble={entered}
+      cycle={entered}
+      className="h-[44px] w-[44px] shrink-0"
+    />
   );
 }
 
@@ -2621,25 +2629,27 @@ export function App() {
                 ZONE 00 · the endless player
               </p>
             </div>
-            <div className="chrome flex shrink-0 items-center gap-2">
-              {isPlaying ? (
-                <>
-                  <span
-                    aria-hidden
-                    className="inline-block h-[12px] w-[12px] bg-[var(--accent)]"
-                  />
-                  <span className="font-pixel text-[11px]">ON AIR</span>
-                </>
-              ) : (
-                <span className="font-data text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
-                  {started ? "Paused" : "Not started"}
-                </span>
-              )}
+            <div className="flex shrink-0 items-center gap-3">
+              <Logo entered={booted} />
+              <div className="chrome flex shrink-0 items-center gap-2">
+                {isPlaying ? (
+                  <>
+                    <span
+                      aria-hidden
+                      className="inline-block h-[12px] w-[12px] bg-[var(--accent)]"
+                    />
+                    <span className="font-pixel text-[11px]">ON AIR</span>
+                  </>
+                ) : (
+                  <span className="font-data text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                    {started ? "Paused" : "Not started"}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
           {birthdayToday && (
             <div className="mt-3 flex items-center gap-3 border-t border-[var(--border)] pt-3">
-              <SkullBow />
               <div className="min-w-0">
                 <p
                   className="font-pixel text-[18px] leading-relaxed"
