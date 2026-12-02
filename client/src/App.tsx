@@ -44,6 +44,7 @@ import {
   sampleFingerprint,
 } from "./fingerprint";
 import { PixelSkull } from "./PixelSkull";
+import { LOGO_ARTWORK } from "./mediaArtwork";
 import { APP_VERSION } from "./version";
 
 // ---------------------------------------------------------------------------
@@ -1320,6 +1321,7 @@ export function App() {
           title: tr.title,
           artist: ARTIST,
           album: tr.project,
+          artwork: LOGO_ARTWORK,
         });
       }
     } catch {
