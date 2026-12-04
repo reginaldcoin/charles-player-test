@@ -603,6 +603,9 @@ interface Identity {
   builder?: boolean;
   champ?: boolean;
   hourglass?: boolean;
+  // True for a guest account: a real listener the player opened for
+  // this device (Guest N), points and all, waiting on a name.
+  guest?: boolean;
   token: string;
 }
 
@@ -646,15 +649,77 @@ export function App() {
   const [songIdx, setSongIdx] = useState<number>(() =>
     songIndexFromPath(window.location.pathname),
   );
-  // A guest who taps PLAY or the heart on a song page is routed through
-  // the claim flow with the song held here; handleClaimed picks the
-  // intent up the moment the name lands.
-  const songIntentRef = useRef<{ idx: number; play: boolean } | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(loadIdentity);
   const [roomMode, setRoomMode] = useState(false);
 
   const identityRef = useRef(identity);
   identityRef.current = identity;
+
+  // Adopt an identity everywhere at once: ref, state and storage.
+  const adoptIdentity = useCallback((id: Identity) => {
+    identityRef.current = id;
+    setIdentity(id);
+    try {
+      localStorage.setItem(ID_KEY, JSON.stringify(id));
+    } catch {
+      // Private mode: identity lives for this session only.
+    }
+  }, []);
+
+  // Guest bootstrap: a visitor with no identity gets a guest account
+  // the first time one is needed (a play to log, a heart to save) —
+  // from then on their plays count like anyone's. One flight at a
+  // time; concurrent callers share the mint.
+  const guestFlightRef = useRef<Promise<Identity | null> | null>(null);
+  const ensureGuest = useCallback((): Promise<Identity | null> => {
+    if (identityRef.current) return Promise.resolve(identityRef.current);
+    if (!guestFlightRef.current) {
+      const flight = (async (): Promise<Identity | null> => {
+        try {
+          const res = await api.startGuest({});
+          if (res.ok && res.listener && res.token) {
+            const id: Identity = {
+              id: res.listener.id,
+              name: res.listener.name,
+              code: res.listener.code,
+              bugHunter: res.listener.bugHunter,
+              builder: res.listener.builder,
+              champ: res.listener.champ,
+              hourglass: res.listener.hourglass,
+              guest: true,
+              token: res.token,
+            };
+            adoptIdentity(id);
+            return id;
+          }
+        } catch {
+          // No guest tonight: the music still plays, it just doesn't log.
+        }
+        return null;
+      })();
+      guestFlightRef.current = flight;
+      void flight.then(() => {
+        if (guestFlightRef.current === flight) guestFlightRef.current = null;
+      });
+    }
+    return guestFlightRef.current;
+  }, [adoptIdentity]);
+
+  // A guest's session can lapse (90 days, or a rotation elsewhere);
+  // the guest token itself re-attaches — no password exists to ask for.
+  const healGuest = useCallback(async () => {
+    const id = identityRef.current;
+    if (!id?.guest) return;
+    try {
+      const res = await api.startGuest({ token: id.token });
+      if (res.ok && res.token) {
+        adoptIdentity({ ...id, token: res.token });
+        void queryClient.invalidateQueries({ queryKey: ["road"] });
+      }
+    } catch {
+      // Still stale; the offer stays on screen.
+    }
+  }, [adoptIdentity, queryClient]);
 
   // --- Player state ---------------------------------------------------------
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -985,16 +1050,23 @@ export function App() {
     if (naturalEnd || listened >= 0.9 * dur) {
       sessionFinishesRef.current += 1;
     }
-    const id = identityRef.current;
-    if (!id || listened < 1) return;
+    let id = identityRef.current;
+    if (!id) {
+      // A guest's plays count too: the first play that ends opens the
+      // guest account it will be logged under.
+      if (listened < 1) return;
+      id = await ensureGuest();
+      if (!id) return;
+    }
+    if (listened < 1) return;
     // Bridge the projection across the report: the live counter has
     // been showing this play's fractional minute points (listened/60);
     // park them in settlingRef until the settled value replaces them.
     const projected = listened / 60;
     settlingRef.current += projected;
-    try {
-      const res = await api.logPlay({
-        token: id.token,
+    const send = (token: string) =>
+      api.logPlay({
+        token,
         sessionId: sessionIdRef.current,
         trackTitle: tr.title,
         project: tr.project,
@@ -1004,19 +1076,29 @@ export function App() {
         dayKey: localDayKey(new Date()),
         catalogSize: CATALOG.length,
       });
+    try {
+      let res = await send(id.token);
+      if (!res.ok && id.guest) {
+        // A guest's session can lapse mid-visit; the guest token
+        // re-attaches, and the play reports under the fresh session
+        // instead of dying on the stale one.
+        try {
+          const re = await api.startGuest({ token: id.token });
+          if (re.ok && re.token) {
+            adoptIdentity({ ...id, token: re.token });
+            res = await send(re.token);
+          }
+        } catch {
+          // The original answer stands.
+        }
+      }
       settlingRef.current = Math.max(0, settlingRef.current - projected);
       if (res.ok) {
         if (res.token) {
           // A credential recovery issued this device a fresh session
           // (none was live): adopt it, so the next play keeps reporting
           // instead of dying on the stale token.
-          const next = { ...id, token: res.token };
-          setIdentity(next);
-          try {
-            localStorage.setItem(ID_KEY, JSON.stringify(next));
-          } catch {
-            // Private mode: identity lives for this session only.
-          }
+          adoptIdentity({ ...id, token: res.token });
         }
         sessionBankedRef.current += res.points;
         if (res.points < projected) {
@@ -1044,7 +1126,7 @@ export function App() {
       settlingRef.current = Math.max(0, settlingRef.current - projected);
       easeRef.current += projected;
     }
-  }, [queryClient]);
+  }, [queryClient, ensureGuest, adoptIdentity]);
 
   // Durable now-playing save (2026-11-11, the reopen fix): while a
   // track plays, continuously write down where it is — track, position,
@@ -2523,64 +2605,47 @@ export function App() {
   }, [isPlaying]);
 
   // --- Song page intents ---------------------------------------------------------
-  // PLAY on a song page: a signed-in listener starts the song at once,
-  // down the same engine path Recent Plays rows use. A guest is routed
-  // through the claim flow with the song held as an intent, and the
-  // song starts the moment the claim lands (handleClaimed, below).
+  // PLAY on a song page starts the song at once, down the same engine
+  // path Recent Plays rows use. A visitor with no identity yet gets
+  // their guest account opened first — guests play and heart like
+  // anyone; claiming a name is for locking the record in, not a gate.
   const playSongPage = useCallback(() => {
     if (songIdx < 0) return;
     if (identityRef.current) {
       void playCatalogIndex(songIdx);
     } else {
-      songIntentRef.current = { idx: songIdx, play: true };
-      setView("road");
+      void ensureGuest().then((id) => {
+        if (id) void playCatalogIndex(songIdx);
+      });
     }
-  }, [songIdx, playCatalogIndex]);
+  }, [songIdx, playCatalogIndex, ensureGuest]);
 
-  // The song page's heart: signed in, the toggle itself; a guest is
-  // routed through the claim flow and returned to the page.
+  // The song page's heart: the toggle itself, under whatever identity
+  // the device holds (a guest's hearts save to the guest and merge
+  // when the name is claimed).
   const heartSongPage = useCallback(() => {
     if (!songTrack) return;
+    const args = { trackTitle: songTrack.title, project: songTrack.project };
     if (identityRef.current) {
-      heartSong.toggle(
-        { trackTitle: songTrack.title, project: songTrack.project },
-        songHearted,
-      );
-    } else if (songIdx >= 0) {
-      songIntentRef.current = { idx: songIdx, play: false };
-      setView("road");
+      heartSong.toggle(args, songHearted);
+    } else {
+      void ensureGuest().then((id) => {
+        if (id) heartSong.toggle(args, songHearted);
+      });
     }
-  }, [songTrack, songIdx, heartSong, songHearted]);
+  }, [songTrack, heartSong, songHearted, ensureGuest]);
 
   // --- Identity -----------------------------------------------------------------
   const handleClaimed = useCallback(
     (id: Identity) => {
-      setIdentity(id);
-      try {
-        localStorage.setItem(ID_KEY, JSON.stringify(id));
-      } catch {
-        // Private mode: identity lives for this session only.
-      }
+      adoptIdentity(id);
       // Re-ask the road under the fresh token right away: the cached
       // road answer belongs to the old session (a stale ok:false would
       // otherwise linger up to the refetch interval and read as "still
       // signed out" seconds after a successful sign-in).
       void queryClient.invalidateQueries({ queryKey: ["road"] });
-      // A song page sent this guest here with a song in hand: honor
-      // the intent now that the name has landed — start the song, or
-      // return to its page when the errand was the heart.
-      const intent = songIntentRef.current;
-      if (intent) {
-        songIntentRef.current = null;
-        if (intent.play) {
-          void playCatalogIndex(intent.idx);
-        } else {
-          setSongIdx(intent.idx);
-          setView("song");
-        }
-      }
     },
-    [queryClient, playCatalogIndex],
+    [queryClient, adoptIdentity],
   );
 
   const handleSignOut = useCallback(async () => {
@@ -2937,7 +3002,41 @@ export function App() {
           </div>
 
           <div className="chrome px-4 py-4">
-            {identity ? (
+            {identity?.guest ? (
+              <p className="font-data text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                Listening as{" "}
+                <span className="text-[var(--text)]">
+                  {identity.name} <TripCode code={identity.code} />
+                </span>{" "}
+                —{" "}
+                {sessionStale ? (
+                  <>
+                    session's out.{" "}
+                    <button
+                      type="button"
+                      onClick={() => void healGuest()}
+                      className="text-[var(--text)] underline underline-offset-4"
+                    >
+                      Pick your guest back up →
+                    </button>
+                  </>
+                ) : (roadLite.data?.score ?? 0) > 0 ? (
+                  <>
+                    your plays count, and your points are saved on this
+                    device.{" "}
+                    <button
+                      type="button"
+                      onClick={() => setView("road")}
+                      className="text-[var(--text)] underline underline-offset-4"
+                    >
+                      Claim a name to lock them in →
+                    </button>
+                  </>
+                ) : (
+                  "every finish reports to the board."
+                )}
+              </p>
+            ) : identity ? (
               <p className="font-data text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
                 Listening as{" "}
                 <span className="text-[var(--text)]">
@@ -2969,7 +3068,8 @@ export function App() {
                 onClick={() => setView("road")}
                 className="font-data text-left text-[11px] uppercase tracking-[0.12em] underline underline-offset-4"
               >
-                Listening as a guest — claim a name so your plays count →
+                Listening as a guest — plays count here. Claim a name to
+                lock them in →
               </button>
             )}
             <p className="font-data mt-3 text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
@@ -3014,7 +3114,7 @@ export function App() {
 
         {/* ============================= MY ROAD ============================= */}
         {view === "road" &&
-          (identity && !sessionStale ? (
+          (identity && !sessionStale && !identity.guest ? (
             <MyRoad
               identity={identity}
               onSignOut={() => void handleSignOut()}
@@ -3023,7 +3123,8 @@ export function App() {
           ) : (
             <ClaimPanel
               onClaimed={handleClaimed}
-              welcomeBackName={identity?.name}
+              welcomeBackName={identity && !identity.guest ? identity.name : undefined}
+              guestIdentity={identity?.guest ? identity : null}
             />
           ))}
 
@@ -3031,7 +3132,7 @@ export function App() {
         {view === "song" && (
           <SongPage
             track={songTrack}
-            guest={!identity}
+            guest={!identity || !!identity.guest}
             hearted={heartSong.display(songHearted, {
               trackTitle: songTrack?.title ?? "",
               project: songTrack?.project ?? "",
@@ -3954,10 +4055,10 @@ function MostLoved({
 // project-only matches; catalog order holds inside each rank.
 //
 // Search sits behind the identity wall, gated the way the app gates its
-// other signed-in surfaces: the signed-in test is the same one MY ROAD
-// uses (identity && !sessionStale), and a guest or a stale session meets
-// the panel with the sign-in path in it — the same road the guest strip
-// above points down — instead of a working input.
+// other signed-in surfaces: the signed-in test is (identity &&
+// !sessionStale) — a guest account passes it like any identity — and a
+// visitor with no identity yet, or a stale session, meets the panel
+// with the sign-in path in it instead of a working input.
 // ---------------------------------------------------------------------------
 
 const SEARCH_RESULT_CAP = 60;
@@ -4310,7 +4411,8 @@ function SongPage({
             </button>
             {guest && (
               <p className="font-data mt-3 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
-                Claim a name so your plays count.
+                Listening as a guest — your plays count. Claim a name to
+                lock them in.
               </p>
             )}
             <div className="mt-6 flex items-center justify-between border-t border-[var(--border)] pt-4">
@@ -4358,19 +4460,42 @@ function SongPage({
 function ClaimPanel({
   onClaimed,
   welcomeBackName,
+  guestIdentity,
 }: {
   onClaimed: (id: Identity) => void;
   // Set when a stored identity's session went stale: the panel becomes
   // a sign-back-in, name prefilled. The password is never prefilled —
   // it is never stored anywhere.
   welcomeBackName?: string;
+  // Set when this device is listening as a guest: the claim carries
+  // the guest with it — a new name converts the guest account, and
+  // signing into an owned name folds the guest's record into it.
+  guestIdentity?: Identity | null;
 }) {
   const [name, setName] = useState(welcomeBackName ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const claim = useMutation({
-    mutationFn: () => api.claimName({ name, password }),
+    mutationFn: async () => {
+      let guestToken = guestIdentity?.token;
+      if (guestIdentity) {
+        // Re-attach first: a lapsed guest session would otherwise
+        // leave the guest's record behind at the merge.
+        try {
+          const re = await api.startGuest({ token: guestIdentity.token });
+          if (re.ok && re.token) guestToken = re.token;
+        } catch {
+          // The claim proceeds with the token on hand.
+        }
+      }
+      return api.claimName({
+        name,
+        password,
+        guestToken,
+        catalogSize: CATALOG.length,
+      });
+    },
     onSuccess: (res) => {
       if (res.ok && res.listener && res.token) {
         onClaimed({
@@ -4381,6 +4506,7 @@ function ClaimPanel({
           builder: res.listener.builder,
           champ: res.listener.champ,
           hourglass: res.listener.hourglass,
+          guest: res.listener.guest,
           token: res.token,
         });
       } else {
@@ -4409,6 +4535,15 @@ function ClaimPanel({
           device. The server keeps only a scrambled hash of the password —
           never the password itself. Beside your name sits a public code,
           assigned at claim time, that says nothing about your password.
+        </p>
+      )}
+      {guestIdentity && (
+        <p className="mt-3 max-w-[62ch] text-base leading-relaxed">
+          You're listening as {guestIdentity.name}, and everything that
+          guest has earned is saved. Claim a new name and the record
+          becomes that name's — points, plays and hearts, untouched.
+          Sign into a name you already own instead, and the guest's
+          record folds into it. Either way, nothing is lost.
         </p>
       )}
       <div className="nes-balloon from-left mt-6 max-w-[420px]">

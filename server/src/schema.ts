@@ -27,11 +27,26 @@ export const listeners = sqliteTable("listeners", {
   // Builder flair: 1 when the operators have granted the pixel hammer
   // (earned by suggesting a site update that actually shipped).
   builder: integer("builder").notNull().default(0),
+  // Guest flag: 1 for a guest account — a real listener row the player
+  // itself opened for a visitor who never claimed a name. The name is
+  // "Guest N" (N in minting order, from Guest 1) and the password hash
+  // belongs to a random secret nobody knows, so no credential can ever
+  // sign a guest in; claiming a name converts the row in place.
+  isGuest: integer("is_guest").notNull().default(0),
   pwHash: text("pw_hash").notNull(),
   pwAlgo: text("pw_algo").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+});
+
+// The guest numbering counter: a single row (id 1) holding the next
+// Guest N to mint. It exists because a converted guest's number must
+// never be handed out again, and once the row takes a real name the
+// number is nowhere else recorded.
+export const guestCounter = sqliteTable("guest_counter", {
+  id: integer("id").primaryKey(),
+  nextN: integer("next_n").notNull(),
 });
 
 export const sessions = sqliteTable("sessions", {

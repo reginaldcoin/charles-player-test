@@ -366,7 +366,24 @@ const listenerPublic = z.object({
   builder: z.boolean(),
   champ: z.boolean(),
   hourglass: z.boolean(),
+  guest: z.boolean(),
 });
+
+type ListenerRow = typeof schema.listeners.$inferSelect;
+
+/** The public shape of a listener row, derived flairs resolved. */
+async function toPublic(db: Db, l: ListenerRow) {
+  return {
+    id: l.id,
+    name: l.name,
+    code: l.code,
+    bugHunter: l.bugHunter === 1,
+    builder: l.builder === 1,
+    champ: ((await reignsById(db)).get(l.id)?.reigns ?? 0) >= 1,
+    hourglass: (await hourglassIdSet(db)).has(l.id),
+    guest: l.isGuest === 1,
+  };
+}
 
 const claimResponse = z.object({
   ok: z.boolean(),
@@ -522,13 +539,174 @@ async function recomputeListenerTotals(
   return { score, plays: plays.length };
 }
 
+// ---------------------------------------------------------------------------
+// Guests — real listeners the player opens for visitors who never claim
+// a name (owner's design, 2026-12-04). A guest is a listener row named
+// "Guest N" (N in minting order, from Guest 1) whose password hash
+// belongs to a random secret nobody knows: plays log and score exactly
+// like a claimed name's, the board counts guests with points like
+// anyone else, and claiming either converts the guest row in place
+// (new name) or folds it into an existing name (sign-in). Guest names
+// are the player's own and can never be claimed by hand.
+// ---------------------------------------------------------------------------
+
+const GUEST_NAME_KEY_RE = /^guest( \d+)?$/;
+
+function isReservedName(nameKey: string): boolean {
+  return GUEST_NAME_KEY_RE.test(nameKey);
+}
+
+/** The next guest number, claimed from the counter as it is read.
+    The counter is the memory — a converted guest's number is never
+    handed out again — and Guest N names currently worn raise the
+    floor, so a database that predates the counter still mints past
+    every number in use. */
+async function nextGuestNumber(db: Db): Promise<number> {
+  const all = await db
+    .select({ nameKey: schema.listeners.nameKey })
+    .from(schema.listeners);
+  let floor = 1;
+  for (const l of all) {
+    const m = /^guest (\d+)$/.exec(l.nameKey);
+    if (m) floor = Math.max(floor, Number(m[1]) + 1);
+  }
+  const rows = await db
+    .select()
+    .from(schema.guestCounter)
+    .where(eq(schema.guestCounter.id, 1))
+    .limit(1);
+  const n = Math.max(floor, rows[0]?.nextN ?? 1);
+  if (rows[0]) {
+    await db
+      .update(schema.guestCounter)
+      .set({ nextN: n + 1 })
+      .where(eq(schema.guestCounter.id, 1));
+  } else {
+    await db.insert(schema.guestCounter).values({ id: 1, nextN: n + 1 });
+  }
+  return n;
+}
+
+// Only a stale client that merges without reporting its catalog size
+// ever lands here; the client ships the true size with every claim.
+const FALLBACK_CATALOG_SIZE = 2768;
+
+/**
+ * Folds a guest account into a claimed one (claimName's sign-in merge):
+ * the guest's plays, day rows and hearts move to the target, the guest
+ * row is removed, and the target's totals are replayed under the
+ * current rules, so the merged record pays exactly what the same
+ * listening would have earned in a single account.
+ */
+async function foldGuestInto(
+  db: Db,
+  guestId: number,
+  targetId: number,
+  catalogSize: number,
+) {
+  // Hearts: keep the union — insert what the target lacks (the primary
+  // key forbids duplicates), then drop the guest's rows.
+  const guestHearts = await db
+    .select()
+    .from(schema.favorites)
+    .where(eq(schema.favorites.listenerId, guestId));
+  for (const h of guestHearts) {
+    await db
+      .insert(schema.favorites)
+      .values({
+        listenerId: targetId,
+        trackTitle: h.trackTitle,
+        project: h.project,
+        createdAt: h.createdAt,
+      })
+      .onConflictDoNothing();
+  }
+  await db
+    .delete(schema.favorites)
+    .where(eq(schema.favorites.listenerId, guestId));
+
+  // Day rows: merge into the target's row for the same day when one
+  // exists, otherwise hand the row over. (The replay below rewrites
+  // the eligible totals from the plays themselves either way.)
+  const guestDays = await db
+    .select()
+    .from(schema.listenerDays)
+    .where(eq(schema.listenerDays.listenerId, guestId));
+  for (const d of guestDays) {
+    const targetDays = await db
+      .select()
+      .from(schema.listenerDays)
+      .where(
+        and(
+          eq(schema.listenerDays.listenerId, targetId),
+          eq(schema.listenerDays.dayKey, d.dayKey),
+        ),
+      )
+      .limit(1);
+    const td = targetDays[0];
+    if (td) {
+      await db
+        .update(schema.listenerDays)
+        .set({
+          creditedSec: td.creditedSec + d.creditedSec,
+          eligibleSec: td.eligibleSec + d.eligibleSec,
+          finishes: td.finishes + d.finishes,
+        })
+        .where(
+          and(
+            eq(schema.listenerDays.listenerId, targetId),
+            eq(schema.listenerDays.dayKey, d.dayKey),
+          ),
+        );
+      await db
+        .delete(schema.listenerDays)
+        .where(
+          and(
+            eq(schema.listenerDays.listenerId, guestId),
+            eq(schema.listenerDays.dayKey, d.dayKey),
+          ),
+        );
+    } else {
+      await db
+        .update(schema.listenerDays)
+        .set({ listenerId: targetId })
+        .where(
+          and(
+            eq(schema.listenerDays.listenerId, guestId),
+            eq(schema.listenerDays.dayKey, d.dayKey),
+          ),
+        );
+    }
+  }
+
+  // The plays themselves change hands; everything derived follows.
+  await db
+    .update(schema.plays)
+    .set({ listenerId: targetId })
+    .where(eq(schema.plays.listenerId, guestId));
+  await db
+    .delete(schema.sessions)
+    .where(eq(schema.sessions.listenerId, guestId));
+  await db
+    .delete(schema.listenerState)
+    .where(eq(schema.listenerState.listenerId, guestId));
+  await db
+    .delete(schema.listeners)
+    .where(eq(schema.listeners.id, guestId));
+
+  await ensureState(db, targetId);
+  await recomputeListenerTotals(db, targetId, catalogSize);
+}
+
 export const Actions = {
   claimName: defineAction({
     description:
-      "Claims a listener name with a password, or signs back in if the name is already claimed and the password matches. No password reset exists.",
+      "Claims a listener name with a password, or signs back in if the name is already claimed and the password matches. No password reset exists. A caller listening as a guest (guestToken) takes the guest's record with the name: claiming a NEW name converts the guest row in place, and signing into an existing name folds the guest's plays, days and hearts into it.",
     request: z.object({
       name: z.string().min(1).max(40),
       password: z.string().min(1).max(200),
+      guestToken: z.string().min(1).max(200).optional(),
+      catalogSize: z.number().int().min(1).max(100000).optional(),
     }),
     response: claimResponse,
     privileged: [Privileged.hashPassword, Privileged.verifyPassword],
@@ -545,6 +723,22 @@ export const Actions = {
         };
       }
       const nameKey = name.toLowerCase();
+      if (isReservedName(nameKey)) {
+        return {
+          ok: false,
+          created: false,
+          error:
+            "Guest names are the player's own — Guest 1, Guest 2 and the rest are minted as visitors listen, and nobody can claim one by hand. Pick any other name; if you're listening as a guest, your points come with you.",
+          listener: null,
+          token: null,
+        };
+      }
+      // The caller's guest, when one rides along: the record this
+      // claim either converts (new name) or folds away (sign-in).
+      const guest = args.guestToken
+        ? await resolveListener(db, args.guestToken)
+        : null;
+      const guestRow = guest && guest.isGuest === 1 ? guest : null;
       const existing = await db
         .select()
         .from(schema.listeners)
@@ -569,12 +763,23 @@ export const Actions = {
             token: null,
           };
         }
+        // Sign-in merge: a guest riding along folds into this account
+        // before the session issues, so the name wakes up holding
+        // everything the guest earned.
+        if (guestRow && guestRow.id !== found.id) {
+          await foldGuestInto(
+            db,
+            guestRow.id,
+            found.id,
+            args.catalogSize ?? FALLBACK_CATALOG_SIZE,
+          );
+        }
         const token = await issueSession(db, found.id);
         return {
           ok: true,
           created: false,
           error: null,
-          listener: { id: found.id, name: found.name, code: found.code, bugHunter: found.bugHunter === 1, builder: found.builder === 1, champ: (((await reignsById(db)).get(found.id)?.reigns ?? 0) >= 1), hourglass: (await hourglassIdSet(db)).has(found.id) },
+          listener: await toPublic(db, found),
           token,
         };
       }
@@ -587,6 +792,27 @@ export const Actions = {
             "Use a password of at least 10 characters — a short phrase works. There is no reset and nobody holds it for you, so make it one you'll keep.",
           listener: null,
           token: null,
+        };
+      }
+      if (guestRow) {
+        // Conversion: the guest row itself takes the name. Same row,
+        // same !code, same plays and hearts — only the name, the
+        // password and the guest flag change, so everything the guest
+        // earned carries over untouched.
+        const { hash, algo } = await hashPassword(ctx, args.password);
+        await db
+          .update(schema.listeners)
+          .set({ name, nameKey, pwHash: hash, pwAlgo: algo, isGuest: 0 })
+          .where(eq(schema.listeners.id, guestRow.id));
+        await ensureState(db, guestRow.id);
+        const token = await issueSession(db, guestRow.id);
+        ctx.invalidateQueries();
+        return {
+          ok: true,
+          created: true,
+          error: null,
+          listener: await toPublic(db, { ...guestRow, name, isGuest: 0 }),
+          token,
         };
       }
       const { hash, algo } = await hashPassword(ctx, args.password);
@@ -604,7 +830,90 @@ export const Actions = {
         ok: true,
         created: true,
         error: null,
-        listener: { id: row.id, name, code, bugHunter: false, builder: false, champ: false, hourglass: false },
+        listener: { id: row.id, name, code, bugHunter: false, builder: false, champ: false, hourglass: false, guest: false },
+        token,
+      };
+    },
+  }),
+
+  startGuest: defineAction({
+    description:
+      "Opens a guest account for a visitor who hasn't claimed a name, or re-attaches to the caller's own guest. A guest is a real listener — Guest N in minting order, plays that log and score like anyone's — whose password hash belongs to a random secret nobody knows. Presenting a guest's token re-attaches to that guest even after its session lapses: the token is the guest's only credential. A claimed listener's token never re-attaches here; claimed names sign in with their password.",
+    request: z.object({ token: z.string().min(1).max(200).optional() }),
+    response: claimResponse,
+    privileged: [Privileged.hashPassword],
+    async handler(ctx, args): Promise<z.infer<typeof claimResponse>> {
+      const db = ctx.db<typeof schema>();
+      if (args.token) {
+        // Re-attach: the session row names its listener even when the
+        // session itself has lapsed. Guests only — a claimed row found
+        // this way falls through to a fresh mint, never a sign-in.
+        const tokenHash = await sha256Hex(args.token);
+        const sessions = await db
+          .select({ listenerId: schema.sessions.listenerId })
+          .from(schema.sessions)
+          .where(eq(schema.sessions.tokenHash, tokenHash))
+          .limit(1);
+        const session = sessions[0];
+        if (session) {
+          const rows = await db
+            .select()
+            .from(schema.listeners)
+            .where(eq(schema.listeners.id, session.listenerId))
+            .limit(1);
+          const found = rows[0];
+          if (found && found.isGuest === 1) {
+            const live = await resolveListener(db, args.token);
+            const token = live
+              ? args.token
+              : await issueSession(db, found.id);
+            return {
+              ok: true,
+              created: false,
+              error: null,
+              listener: await toPublic(db, found),
+              token,
+            };
+          }
+        }
+      }
+      // Mint the next guest in the line.
+      const name = `Guest ${await nextGuestNumber(db)}`;
+      const { hash, algo } = await hashPassword(
+        ctx,
+        randomBytesBase64Url(32),
+      );
+      const code = randomCode();
+      const inserted = await db
+        .insert(schema.listeners)
+        .values({
+          name,
+          nameKey: name.toLowerCase(),
+          code,
+          pwHash: hash,
+          pwAlgo: algo,
+          isGuest: 1,
+        })
+        .returning({ id: schema.listeners.id });
+      const row = inserted[0];
+      if (!row) throw new Error("startGuest: insert returned no rows");
+      await ensureState(db, row.id);
+      const token = await issueSession(db, row.id);
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        created: true,
+        error: null,
+        listener: {
+          id: row.id,
+          name,
+          code,
+          bugHunter: false,
+          builder: false,
+          champ: false,
+          hourglass: false,
+          guest: true,
+        },
         token,
       };
     },
@@ -1474,7 +1783,7 @@ export const Actions = {
       return {
         ok: true,
         error: null,
-        listener: { id: listener.id, name: listener.name, code: listener.code, bugHunter: listener.bugHunter === 1, builder: listener.builder === 1, champ: (((await reignsById(db)).get(listener.id)?.reigns ?? 0) >= 1), hourglass: (await hourglassIdSet(db)).has(listener.id) },
+        listener: await toPublic(db, listener),
         rank,
         score: round2(state.score),
         minutes: Math.floor(agg.creditedSec / 60),
