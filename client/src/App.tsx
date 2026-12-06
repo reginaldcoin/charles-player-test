@@ -44,7 +44,8 @@ import {
   sampleFingerprint,
 } from "./fingerprint";
 import { PixelSkull } from "./PixelSkull";
-import { LOGO_ARTWORK } from "./mediaArtwork";
+import { artworkFor } from "./mediaArtwork";
+import { projectArtUrl } from "./projectArt";
 import { APP_VERSION } from "./version";
 
 // ---------------------------------------------------------------------------
@@ -302,6 +303,29 @@ function Logo({ entered }: { entered: boolean }) {
       assemble={entered}
       cycle={entered}
       className="h-[44px] w-[44px] shrink-0"
+    />
+  );
+}
+
+/** The now-playing project's cover art from the archive, where the
+ *  archive has one; the bowskull holds the frame where it doesn't,
+ *  and takes it back if the art fails to load. */
+function ProjectArt({ project }: { project: string }) {
+  const [broken, setBroken] = useState(false);
+  const url = projectArtUrl(project);
+  if (!url || broken) {
+    return (
+      <div className="flex h-20 w-20 shrink-0 items-center justify-center border-2 border-[var(--border)] sm:h-24 sm:w-24">
+        <PixelSkull grid={44} className="h-12 w-12 sm:h-14 sm:w-14" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt=""
+      onError={() => setBroken(true)}
+      className="h-20 w-20 shrink-0 border-2 border-[var(--border)] object-cover sm:h-24 sm:w-24"
     />
   );
 }
@@ -1403,7 +1427,7 @@ export function App() {
           title: tr.title,
           artist: ARTIST,
           album: tr.project,
-          artwork: LOGO_ARTWORK,
+          artwork: artworkFor(tr.project),
         });
       }
     } catch {
@@ -2814,7 +2838,11 @@ export function App() {
             <p className="title font-pixel text-[11px] uppercase">
               {nowTrack ? `Now playing · ${nowTrack.project}` : "Now playing"}
             </p>
-            <div className="mt-3 flex items-start justify-between gap-3">
+            <div className="mt-3 flex items-start gap-3">
+              {nowTrack && (
+                <ProjectArt key={nowTrack.project} project={nowTrack.project} />
+              )}
+              <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
               <h1
                 className={`font-pixel min-w-0 [overflow-wrap:anywhere] leading-[1.15] ${posterTitleSize(nowTrack?.title)}`}
               >
@@ -2851,6 +2879,7 @@ export function App() {
                   }
                 />
               )}
+              </div>
             </div>
             {/* Progress: a hard-edged block bar, no knob */}
             <div

@@ -19,3 +19,13 @@ export const LOGO_ARTWORK: MediaImage[] = [
   { src: logo384, sizes: "384x384", type: "image/png" },
   { src: logo512, sizes: "512x512", type: "image/png" },
 ];
+
+import { projectArtUrl } from "./projectArt";
+
+/** The lock screen face for a track: its project's cover art from the
+ *  archive where the archive has one, the logo where it doesn't. */
+export function artworkFor(project: string): MediaImage[] {
+  const url = projectArtUrl(project);
+  if (!url) return LOGO_ARTWORK;
+  return [{ src: url, sizes: "800x800", type: "image/jpeg" }];
+}
