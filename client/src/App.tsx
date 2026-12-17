@@ -19,8 +19,11 @@ import { ARTIST, CATALOG, type CatalogTrack } from "./catalog";
 import {
   decideAdvance,
   peekSetNext,
+  shuffleRemaining,
+  startPlaylist,
   startSet,
   SET_FULL_RANK,
+  type QueueKind,
   type SetState,
 } from "./setQueue";
 import {
@@ -902,14 +905,37 @@ export function App() {
     project: string;
     pos: number;
     total: number;
+    kind: QueueKind;
+    tracks: number[];
   } | null>(null);
   const loopRef = useRef(false);
   const [loopOn, setLoopOn] = useState(false);
 
+  // The playlist window: the last list opened (Your Hearts or Most
+  // Loved), kept as a snapshot so the window still reads whole after
+  // the queue hands the deck back to the shuffle. While the queue
+  // runs, the window reads the queue itself (shuffle and un-heart
+  // edits show live); a row press on a finished list re-arms it.
+  const [playlistWin, setPlaylistWin] = useState<{
+    name: string;
+    source: "hearts" | "loved";
+    tracks: number[];
+  } | null>(null);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [playlistShuffled, setPlaylistShuffled] = useState(false);
+
   const syncSetUi = useCallback(() => {
     const s = setRef.current;
     setActiveSet(
-      s ? { project: s.project, pos: s.pos, total: s.tracks.length } : null,
+      s
+        ? {
+            project: s.project,
+            pos: s.pos,
+            total: s.tracks.length,
+            kind: s.kind ?? "set",
+            tracks: [...s.tracks],
+          }
+        : null,
     );
   }, []);
 
@@ -954,6 +980,9 @@ export function App() {
     refetchInterval: 30000,
   });
   const heartNow = useHeartToggle(() => identityRef.current?.token);
+  // The playlist window's own heart core, for un-hearting a row in
+  // place inside Your Hearts.
+  const heartPlaylist = useHeartToggle(() => identityRef.current?.token);
   const nowHearted =
     !!nowTrack &&
     !!roadLite.data?.favorites.some(
@@ -1926,11 +1955,59 @@ export function App() {
     if (view === "player") startPlayback();
   }, [view, startPlayback]);
 
+  // Jump to a row of the running playlist: the list keeps its order,
+  // the playhead moves. The outgoing play settles the way NEXT
+  // settles it, and the queue's seat moves only once the settle is
+  // captured, so a natural end mid-settle can never skip a row.
+  const jumpToPlaylist = useCallback(
+    async (rowPos: number) => {
+      const s = setRef.current;
+      if (!s || s.kind !== "playlist") return;
+      const idx = s.tracks[rowPos];
+      if (idx === undefined) return;
+      if (idx === currentRef.current && audioRef.current) {
+        setRef.current = { ...s, pos: rowPos };
+        syncSetUi();
+        await restartTrack();
+        return;
+      }
+      ensureAudio();
+      setStarted(true);
+      void requestWakeLock();
+      bagRef.current = bagRef.current.filter((i) => i !== idx);
+      if (currentRef.current >= 0) {
+        await reportPlay(false);
+      }
+      // The deck may have moved while the settle flew (a natural end
+      // walked the list on). The listener's press still wins: seat
+      // the queue on the row they picked, if this list still runs.
+      if (setRef.current && setRef.current.kind === "playlist") {
+        setRef.current = { ...setRef.current, pos: rowPos };
+        syncSetUi();
+      }
+      failStreakRef.current = 0;
+      loadTrack(idx, true);
+    },
+    [ensureAudio, loadTrack, reportPlay, requestWakeLock, restartTrack, syncSetUi],
+  );
+
   // PREVIOUS: step back one track in this session's play order. The
   // in-flight play settles exactly the way NEXT settles it (reportPlay
   // first), and loadTrack is told not to push the track being left —
-  // stepping back shrinks the stack instead of ping-ponging.
+  // stepping back shrinks the stack instead of ping-ponging. Inside
+  // a playlist, PREVIOUS walks the LIST back instead; at the top of
+  // the list it restarts the current track, never falls into the
+  // shuffle silently.
   const goPrevious = useCallback(async () => {
+    const s = setRef.current;
+    if (s && s.kind === "playlist") {
+      if (s.pos > 0) {
+        await jumpToPlaylist(s.pos - 1);
+      } else {
+        await restartTrack();
+      }
+      return;
+    }
     const prev = historyRef.current.pop();
     setHasPrev(historyRef.current.length > 0);
     if (prev === undefined) return;
@@ -1940,7 +2017,7 @@ export function App() {
     failStreakRef.current = 0;
     navBackRef.current = true;
     loadTrack(prev, true);
-  }, [reportPlay, loadTrack, endSet]);
+  }, [reportPlay, loadTrack, endSet, jumpToPlaylist, restartTrack]);
 
   // Play one catalog track directly (a Recent Plays row): same engine
   // start as the first PLAY tap, same settle-then-load path as NEXT,
@@ -2002,9 +2079,151 @@ export function App() {
     [playCatalogIndex, roadLite.data?.rank, syncSetUi],
   );
 
+  // Open a playlist and play it: the Winamp window, in the player's
+  // own pixel chrome. Entries resolve title + project to catalog
+  // indices at load, the way onPlayTrack resolves them; a row the
+  // catalog no longer carries drops out of the list rather than
+  // sitting there as a dead press. No rank gate anywhere near this:
+  // startPlaylist plays the whole list for whoever pressed it.
+  const openPlaylist = useCallback(
+    (
+      name: string,
+      source: "hearts" | "loved",
+      indices: number[],
+      startPos = 0,
+    ) => {
+      const list = startPlaylist(name, indices, startPos);
+      if (!list) return;
+      const first = list.tracks[list.pos];
+      if (first === undefined) return;
+      setPlaylistWin({ name, source, tracks: [...list.tracks] });
+      setPlaylistOpen(true);
+      setPlaylistShuffled(false);
+      setView("player");
+      void playCatalogIndex(first);
+      setRef.current = list;
+      syncSetUi();
+    },
+    [playCatalogIndex, syncSetUi],
+  );
+
+  const openPlaylistEntries = useCallback(
+    (
+      name: string,
+      source: "hearts" | "loved",
+      entries: { title: string; project: string }[],
+    ) => {
+      const indices: number[] = [];
+      for (const e of entries) {
+        const idx = CATALOG.findIndex(
+          (t) => t.title === e.title && t.project === e.project,
+        );
+        if (idx >= 0) indices.push(idx);
+      }
+      openPlaylist(name, source, indices);
+    },
+    [openPlaylist],
+  );
+
+  const playHeartsPlaylist = useCallback(
+    (favorites: RoadData["favorites"]) => {
+      openPlaylistEntries(
+        "YOUR HEARTS",
+        "hearts",
+        favorites.map((f) => ({ title: f.trackTitle, project: f.project })),
+      );
+    },
+    [openPlaylistEntries],
+  );
+
+  const playLovedPlaylist = useCallback(
+    (tracks: LoveBoardData["tracks"]) => {
+      openPlaylistEntries(
+        "MOST LOVED",
+        "loved",
+        tracks.map((t) => ({ title: t.title, project: t.project })),
+      );
+    },
+    [openPlaylistEntries],
+  );
+
+  // A row press inside the window: jump within the running list, or
+  // re-arm a finished list from that row.
+  const pressPlaylistRow = useCallback(
+    (rowPos: number) => {
+      const s = setRef.current;
+      if (
+        s &&
+        s.kind === "playlist" &&
+        playlistWin &&
+        s.project === playlistWin.name
+      ) {
+        void jumpToPlaylist(rowPos);
+      } else if (playlistWin) {
+        openPlaylist(
+          playlistWin.name,
+          playlistWin.source,
+          playlistWin.tracks,
+          rowPos,
+        );
+      }
+    },
+    [jumpToPlaylist, openPlaylist, playlistWin],
+  );
+
+  // Winamp shuffle: the rows ahead of the playhead change order in
+  // place. Pressing it again reshuffles what is still ahead.
+  const shufflePlaylist = useCallback(() => {
+    const s = setRef.current;
+    if (!s || s.kind !== "playlist") return;
+    const next = shuffleRemaining(s);
+    setRef.current = next;
+    setPlaylistShuffled(true);
+    setPlaylistWin((w) =>
+      w && w.name === next.project ? { ...w, tracks: [...next.tracks] } : w,
+    );
+    syncSetUi();
+    preloadIdxRef.current = -1;
+  }, [syncSetUi]);
+
+  // Un-heart a row inside Your Hearts: the heart comes off and the
+  // row leaves the list, the way a Winamp user deletes a row. If the
+  // row is the one playing, the song plays out and the list walks on
+  // from the row that followed it.
+  const unheartPlaylistRow = useCallback(
+    (rowPos: number) => {
+      if (!playlistWin || playlistWin.source !== "hearts") return;
+      const idx = playlistWin.tracks[rowPos];
+      if (idx === undefined) return;
+      const tr = CATALOG[idx];
+      if (!tr) return;
+      heartPlaylist.toggle({ trackTitle: tr.title, project: tr.project }, true);
+      setPlaylistWin({
+        ...playlistWin,
+        tracks: playlistWin.tracks.filter((_, i) => i !== rowPos),
+      });
+      const s = setRef.current;
+      if (s && s.kind === "playlist" && s.project === playlistWin.name) {
+        const at = s.tracks[rowPos] === idx ? rowPos : s.tracks.indexOf(idx);
+        if (at >= 0) {
+          const tracks = s.tracks.filter((_, i) => i !== at);
+          if (tracks.length === 0) {
+            endSet();
+          } else {
+            const pos = at <= s.pos ? s.pos - 1 : s.pos;
+            setRef.current = { ...s, tracks, pos };
+            syncSetUi();
+          }
+        }
+      }
+    },
+    [endSet, heartPlaylist, playlistWin, syncSetUi],
+  );
+
   // The loop is one switch; its scope is the deck's context, read
   // at the seam by the set machine: song in the shuffle, set in a
-  // set. The button shows which scope it holds right now.
+  // set, the whole list in a playlist (the window's REPEAT). The
+  // button shows which scope it holds right now.
   const toggleLoop = useCallback(() => {
     const next = !loopRef.current;
     loopRef.current = next;
@@ -2698,6 +2917,19 @@ export function App() {
       ? Math.min(100, (trackClock.elapsed / trackClock.duration) * 100)
       : 0;
 
+  // The playlist window's rows: the running queue while this list
+  // owns the deck, the snapshot once it has handed the deck back.
+  const playlistQueueLive =
+    !!playlistWin &&
+    activeSet?.kind === "playlist" &&
+    activeSet.project === playlistWin.name;
+  const playlistRows = playlistWin
+    ? playlistQueueLive && activeSet
+      ? activeSet.tracks
+      : playlistWin.tracks
+    : [];
+  const playlistPos = playlistQueueLive && activeSet ? activeSet.pos : -1;
+
   return (
     <div
       className={`min-h-screen bg-[var(--bg)] text-[var(--text)] ${roomMode && view === "player" ? "room-mode" : ""}`}
@@ -2942,7 +3174,9 @@ export function App() {
               type="button"
               aria-label="Previous track"
               onClick={() => void goPrevious()}
-              disabled={!started || !hasPrev}
+              disabled={
+                !started || (!hasPrev && activeSet?.kind !== "playlist")
+              }
               className="nes-btn is-yellow min-h-[56px] px-2 py-2 text-left disabled:opacity-40"
             >
               <span className="font-pixel text-[16px]">|◀</span>
@@ -2997,9 +3231,11 @@ export function App() {
               type="button"
               aria-label={
                 loopOn
-                  ? activeSet
-                    ? "Loop the set: on"
-                    : "Loop the song: on"
+                  ? activeSet?.kind === "playlist"
+                    ? "Repeat the playlist: on"
+                    : activeSet
+                      ? "Loop the set: on"
+                      : "Loop the song: on"
                   : "Loop: off"
               }
               aria-pressed={loopOn}
@@ -3012,20 +3248,34 @@ export function App() {
               <span className="font-pixel text-[16px]">↻</span>
               <span className="font-data ml-2 text-[11px] uppercase tracking-[0.12em]">
                 {loopOn
-                  ? activeSet
-                    ? "Loop · Set"
-                    : "Loop · Song"
+                  ? activeSet?.kind === "playlist"
+                    ? "Loop · List"
+                    : activeSet
+                      ? "Loop · Set"
+                      : "Loop · Song"
                   : "Loop · Off"}
               </span>
             </button>
             {activeSet && (
               <p className="font-data mt-3 text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
-                In a set —{" "}
+                {activeSet.kind === "playlist" ? "In a playlist — " : "In a set — "}
                 <span className="text-[var(--text)]">{activeSet.project}</span>{" "}
-                · song {activeSet.pos + 1} of {activeSet.total}
+                · song {Math.max(activeSet.pos, 0) + 1} of {activeSet.total}
                 {activeSet.total === 1
                   ? " · then back to the shuffle"
                   : " · the shuffle takes it back at the end"}
+                {activeSet.kind === "playlist" && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      onClick={() => setPlaylistOpen(true)}
+                      className="text-[var(--text)] underline underline-offset-4"
+                    >
+                      Open the list →
+                    </button>
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -3138,6 +3388,7 @@ export function App() {
             identity={identity}
             onClaim={() => setView("road")}
             onPlayTrack={playRecent}
+            onPlayLovedPlaylist={playLovedPlaylist}
           />
         )}
 
@@ -3148,6 +3399,7 @@ export function App() {
               identity={identity}
               onSignOut={() => void handleSignOut()}
               onPlayTrack={playRecent}
+              onPlayHeartsPlaylist={playHeartsPlaylist}
             />
           ) : (
             <ClaimPanel
@@ -3236,6 +3488,27 @@ export function App() {
         If the player crashes, it reports the crash anonymously so we can
         fix it. Your listening stays yours.
       </p>
+
+      {playlistOpen && playlistWin && (
+        <PlaylistWindow
+          name={playlistWin.name}
+          source={playlistWin.source}
+          tracks={playlistRows}
+          pos={playlistPos}
+          nowIdx={nowIdx}
+          isPlaying={isPlaying}
+          loopOn={loopOn}
+          shuffled={playlistShuffled}
+          onClose={() => setPlaylistOpen(false)}
+          onRow={pressPlaylistRow}
+          onUnheart={unheartPlaylistRow}
+          onShuffle={shufflePlaylist}
+          onToggleLoop={toggleLoop}
+          onPrev={() => void goPrevious()}
+          onTogglePlay={started ? togglePlay : startPlayback}
+          onNext={() => void advance(false)}
+        />
+      )}
     </div>
   );
 }
@@ -3289,6 +3562,186 @@ function BoardWindow({
       </div>
       {children}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// PLAYLIST WINDOW — the Winamp playlist editor, translated into the
+// player's pixel Apple flavor: the same window chrome as every other
+// board window, rows numbered with their times right-aligned, the
+// playing row lit, total time in the status bar at the foot, shuffle
+// and repeat living in the window the way Winamp kept them. It feeds
+// from Your Hearts and from Most Loved; the queue behind it is the
+// set machine wearing a named list, minus the rank gate.
+// ---------------------------------------------------------------------------
+
+function PlaylistWindow({
+  name,
+  source,
+  tracks,
+  pos,
+  nowIdx,
+  isPlaying,
+  loopOn,
+  shuffled,
+  onClose,
+  onRow,
+  onUnheart,
+  onShuffle,
+  onToggleLoop,
+  onPrev,
+  onTogglePlay,
+  onNext,
+}: {
+  name: string;
+  source: "hearts" | "loved";
+  tracks: number[];
+  pos: number;
+  nowIdx: number;
+  isPlaying: boolean;
+  loopOn: boolean;
+  shuffled: boolean;
+  onClose: () => void;
+  onRow: (rowPos: number) => void;
+  onUnheart: (rowPos: number) => void;
+  onShuffle: () => void;
+  onToggleLoop: () => void;
+  onPrev: () => void;
+  onTogglePlay: () => void;
+  onNext: () => void;
+}) {
+  const totalSec = tracks.reduce(
+    (sum, idx) => sum + (CATALOG[idx]?.durationSec ?? 0),
+    0,
+  );
+  return (
+    <BoardWindow title={`${name} · PLAYLIST`} onClose={onClose}>
+      <div className="px-4 pt-4">
+        <div className="nes-container with-title px-4 py-3">
+          <h3 className="title column-title font-pixel text-[11px]">{name}</h3>
+          <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
+            {source === "hearts"
+              ? "Every song you hearted, in order. Tap a row to jump."
+              : "The top 25 by hearts, in rank order. Tap a row to jump."}
+          </p>
+        </div>
+      </div>
+
+      {tracks.length === 0 ? (
+        <p className="px-4 py-8 text-base leading-relaxed">
+          Nothing on this list yet.
+        </p>
+      ) : (
+        <ol className="mt-2">
+          {tracks.map((idx, rowPos) => {
+            const tr = CATALOG[idx];
+            if (!tr) return null;
+            const current = rowPos === pos && idx === nowIdx;
+            return (
+              <li
+                key={`${idx}-${rowPos}`}
+                className={`flex items-center gap-3 border-b border-[var(--border)] px-4 py-3 ${
+                  current ? "bg-[var(--accent)] text-[var(--on-accent)]" : ""
+                }`}
+              >
+                <span className="font-pixel w-[36px] shrink-0 text-[14px]">
+                  {current ? "▶" : rowPos + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onRow(rowPos)}
+                  aria-label={`Play ${tr.title}`}
+                  aria-current={current ? "true" : undefined}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <span className="block break-words text-[16px] font-medium leading-snug">
+                    {tr.title}
+                  </span>
+                  <span
+                    className={`font-data block text-[11px] uppercase tracking-[0.12em] ${
+                      current ? "" : "text-[var(--dim)]"
+                    }`}
+                  >
+                    {tr.project}
+                  </span>
+                </button>
+                {source === "hearts" && (
+                  <button
+                    type="button"
+                    onClick={() => onUnheart(rowPos)}
+                    aria-label={`Unheart ${tr.title} and remove it from the list`}
+                    className="shrink-0 px-2 py-2"
+                  >
+                    <HeartIcon size={18} />
+                  </button>
+                )}
+                <span className="font-data w-[52px] shrink-0 text-right text-[12px] tracking-[0.12em]">
+                  {tr.durationSec ? fmtTime(tr.durationSec) : "--:--"}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {/* The status bar: count and total time, Winamp's foot of the
+          window, with the transport and the two toggles riding it. */}
+      <div className="sticky bottom-0 border-t-4 border-[var(--border)] bg-[var(--bg)] px-4 py-3">
+        <p className="font-data text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+          {tracks.length} {tracks.length === 1 ? "song" : "songs"} ·{" "}
+          {fmtTime(totalSec)} total
+          {pos >= 0 && tracks.length > 0
+            ? ` · song ${pos + 1} of ${tracks.length}`
+            : ""}
+        </p>
+        <div className="mt-3 grid grid-cols-5 gap-2">
+          <button
+            type="button"
+            aria-label="Previous track in the list"
+            onClick={onPrev}
+            className="nes-btn is-yellow min-h-[48px] px-1 py-2"
+          >
+            <span className="font-pixel text-[14px]">|◀</span>
+          </button>
+          <button
+            type="button"
+            aria-label={isPlaying ? "Pause" : "Play"}
+            onClick={onTogglePlay}
+            className="nes-btn is-pink min-h-[48px] px-1 py-2"
+          >
+            <span className="font-pixel text-[14px]">
+              {isPlaying ? "❚❚" : "▶"}
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label="Next track in the list"
+            onClick={onNext}
+            className="nes-btn is-green min-h-[48px] px-1 py-2"
+          >
+            <span className="font-pixel text-[14px]">▶▶|</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Shuffle the rest of the list"
+            aria-pressed={shuffled}
+            onClick={onShuffle}
+            className={`nes-btn min-h-[48px] px-1 py-2 ${shuffled ? "is-primary" : ""}`}
+          >
+            <span className="font-pixel text-[11px]">SHUF</span>
+          </button>
+          <button
+            type="button"
+            aria-label={loopOn ? "Repeat the list: on" : "Repeat the list: off"}
+            aria-pressed={loopOn}
+            onClick={onToggleLoop}
+            className={`nes-btn min-h-[48px] px-1 py-2 ${loopOn ? "is-primary" : ""}`}
+          >
+            <span className="font-pixel text-[11px]">↻ RPT</span>
+          </button>
+        </div>
+      </div>
+    </BoardWindow>
   );
 }
 
@@ -3404,10 +3857,12 @@ function Standings({
   identity,
   onClaim,
   onPlayTrack,
+  onPlayLovedPlaylist,
 }: {
   identity: Identity | null;
   onClaim: () => void;
   onPlayTrack: (trackTitle: string, project: string) => void;
+  onPlayLovedPlaylist: (tracks: LoveBoardData["tracks"]) => void;
 }) {
   const board = useQuery({
     queryKey: ["board", identity?.id ?? null],
@@ -3603,7 +4058,11 @@ function Standings({
       )}
 
       {love.data && (
-        <MostLoved data={love.data} onPlayTrack={onPlayTrack} />
+        <MostLoved
+          data={love.data}
+          onPlayTrack={onPlayTrack}
+          onPlayPlaylist={onPlayLovedPlaylist}
+        />
       )}
 
       <HistorySection />
@@ -3946,9 +4405,11 @@ function HistorySection() {
 function MostLoved({
   data,
   onPlayTrack,
+  onPlayPlaylist,
 }: {
   data: LoveBoardData;
   onPlayTrack: (trackTitle: string, project: string) => void;
+  onPlayPlaylist: (tracks: LoveBoardData["tracks"]) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   // The face is the peak tier only: the songs at the payload's real
@@ -3974,6 +4435,15 @@ function MostLoved({
           <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
             Ranked by hearts.
           </p>
+          {data.tracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onPlayPlaylist(data.tracks)}
+              className="nes-btn is-green font-pixel mt-3 px-4 py-3 text-[12px]"
+            >
+              ▶ PLAY THE LIST
+            </button>
+          )}
         </div>
       </div>
 
@@ -4056,6 +4526,18 @@ function MostLoved({
               title="MOST LOVED · 2+ HEARTS"
               onClose={() => setShowAll(false)}
             >
+              <div className="px-4 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAll(false);
+                    onPlayPlaylist(data.tracks);
+                  }}
+                  className="nes-btn is-green font-pixel w-full px-5 py-4 text-[14px]"
+                >
+                  ▶ PLAY THE LIST
+                </button>
+              </div>
               <ol>
                 {loved.map((t) => (
                   <LovedRow
@@ -4661,10 +5143,12 @@ function MyRoad({
   identity,
   onSignOut,
   onPlayTrack,
+  onPlayHeartsPlaylist,
 }: {
   identity: Identity;
   onSignOut: () => void;
   onPlayTrack: (trackTitle: string, project: string) => void;
+  onPlayHeartsPlaylist: (favorites: RoadData["favorites"]) => void;
 }) {
   const queryClient = useQueryClient();
   const road = useQuery({
@@ -4926,6 +5410,14 @@ function MyRoad({
             Nothing hearted yet.
           </p>
         ) : (
+          <>
+          <button
+            type="button"
+            onClick={() => onPlayHeartsPlaylist(data.favorites)}
+            className="nes-btn is-green font-pixel mt-3 px-4 py-3 text-[12px]"
+          >
+            ▶ PLAY THE LIST
+          </button>
           <ul>
             {data.favorites.map((f) => (
               <li
@@ -4978,6 +5470,7 @@ function MyRoad({
               </li>
             ))}
           </ul>
+          </>
         )}
         </div>
       </div>

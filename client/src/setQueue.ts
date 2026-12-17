@@ -17,10 +17,15 @@
 
 export const SET_FULL_RANK = 50;
 
+export type QueueKind = "set" | "playlist";
+
 export interface SetState {
+  // For a set, the project name; for a playlist, the list's name
+  // (YOUR HEARTS, MOST LOVED). One field, the label the deck shows.
   project: string;
   tracks: number[];
   pos: number;
+  kind?: QueueKind;
 }
 
 // Start a set over a project's catalog indices (already in catalog
@@ -34,7 +39,35 @@ export function startSet(
   if (projectTracks.length === 0) return null;
   const full = rank !== null && rank <= SET_FULL_RANK;
   const tracks = full ? [...projectTracks] : projectTracks.slice(0, 1);
-  return { project, tracks, pos: 0 };
+  return { project, tracks, pos: 0, kind: "set" };
+}
+
+// Start a playlist over a named list of catalog indices (Your Hearts,
+// Most Loved). A playlist is NOT a set: the top-50 rank gate belongs
+// to project sets alone and must never leak in here. A listener's own
+// hearts and the public board play in full for everyone, guest
+// included, from whatever row the press lands on.
+export function startPlaylist(
+  name: string,
+  listTracks: number[],
+  pos = 0,
+): SetState | null {
+  if (listTracks.length === 0) return null;
+  const start = Math.min(Math.max(pos, 0), listTracks.length - 1);
+  return { project: name, tracks: [...listTracks], pos: start, kind: "playlist" };
+}
+
+// Winamp shuffle: the rows still ahead of the playhead change order
+// in place; what already played and what is playing keep their seats.
+export function shuffleRemaining(set: SetState): SetState {
+  const tracks = [...set.tracks];
+  for (let i = tracks.length - 1; i > set.pos + 1; i--) {
+    const j = set.pos + 1 + Math.floor(Math.random() * (i - set.pos));
+    const tmp = tracks[i] as number;
+    tracks[i] = tracks[j] as number;
+    tracks[j] = tmp;
+  }
+  return { ...set, tracks };
 }
 
 export type AdvanceAction =
