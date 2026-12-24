@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import bowskullUrl from "./assets/bowskull.png";
+import { rootAssetUrl } from "./assetUrl";
 
 /** PixelSkull: the house mark as a field of sampled pixels, one system
  *  for every screen the bowskull appears on. Sampled from the shipped
@@ -56,7 +57,7 @@ function sampleCells(grid: number): Promise<Cell[]> {
       resolve(cells);
     };
     img.onerror = () => resolve([]);
-    img.src = bowskullUrl;
+    img.src = rootAssetUrl(bowskullUrl);
   });
   cellCache.set(grid, pending);
   return pending;

@@ -10,14 +10,15 @@ import logo192 from "./assets/bowskull-192.png";
 import logo256 from "./assets/bowskull-256.png";
 import logo384 from "./assets/bowskull-384.png";
 import logo512 from "./assets/bowskull-512.png";
+import { rootAssetUrl } from "./assetUrl";
 
 export const LOGO_ARTWORK: MediaImage[] = [
-  { src: logo96, sizes: "96x96", type: "image/png" },
-  { src: logo128, sizes: "128x128", type: "image/png" },
-  { src: logo192, sizes: "192x192", type: "image/png" },
-  { src: logo256, sizes: "256x256", type: "image/png" },
-  { src: logo384, sizes: "384x384", type: "image/png" },
-  { src: logo512, sizes: "512x512", type: "image/png" },
+  { src: rootAssetUrl(logo96), sizes: "96x96", type: "image/png" },
+  { src: rootAssetUrl(logo128), sizes: "128x128", type: "image/png" },
+  { src: rootAssetUrl(logo192), sizes: "192x192", type: "image/png" },
+  { src: rootAssetUrl(logo256), sizes: "256x256", type: "image/png" },
+  { src: rootAssetUrl(logo384), sizes: "384x384", type: "image/png" },
+  { src: rootAssetUrl(logo512), sizes: "512x512", type: "image/png" },
 ];
 
 import { projectArtUrl } from "./projectArt";
