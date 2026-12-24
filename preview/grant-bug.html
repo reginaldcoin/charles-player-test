@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Grant the bug</title>
+<style>
+  body { background:#0b0e13; color:#e8eef4; font-family:system-ui,sans-serif; margin:0; padding:28px 20px; }
+  .card { max-width:520px; margin:0 auto; background:#12161d; border:1px solid #26303c; border-radius:14px; padding:22px; }
+  h1 { font-size:19px; margin:0 0 6px; }
+  p { color:#9fb2c3; font-size:14px; line-height:1.5; }
+  label { display:block; font-size:12px; letter-spacing:.08em; color:#7d93a8; margin:16px 0 6px; text-transform:uppercase; }
+  input { width:100%; box-sizing:border-box; background:#0b0e13; border:1px solid #33404e; border-radius:9px; color:#e8eef4; font-size:16px; padding:12px; }
+  button { width:100%; margin-top:20px; min-height:48px; border:0; border-radius:10px; background:#ff69b4; color:#14060d; font-size:16px; font-weight:700; cursor:pointer; }
+  button:disabled { opacity:.45; }
+  #out { margin-top:18px; font-size:15px; line-height:1.5; min-height:24px; }
+  .ok { color:#4ade80; } .bad { color:#f87171; }
+  .bug { color:#4ade80; }
+</style>
+<div class="card">
+  <h1>Grant the bug <span class="bug">&#128027;</span></h1>
+  <p>Operator only. This page reads your sign-in from this browser (you must be signed in as <b>big reg</b> on listen.charleshamilton.app in this same browser), then grants or removes the little pixel bug beside a listener's name.</p>
+  <label>Listener !code</label>
+  <input id="code" value="iM3HGWtXra" autocomplete="off">
+  <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:#e8eef4">
+    <input type="checkbox" id="on" checked style="width:auto"> Grant (uncheck to remove)
+  </label>
+  <button id="go">Give the bug</button>
+  <div id="out"></div>
+</div>
+<script>
+  const BASE = "https://listen.charleshamilton.app";
+  async function call(action, args) {
+    const r = await fetch(BASE + "/actions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, args }) });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    return j.data;
+  }
+  document.getElementById("go").addEventListener("click", async () => {
+    const out = document.getElementById("out");
+    const btn = document.getElementById("go");
+    btn.disabled = true; out.textContent = "Working..."; out.className = "";
+    try {
+      const raw = localStorage.getItem("chp.identity.v1");
+      if (!raw) throw new Error("No sign-in found in this browser. Open listen.charleshamilton.app here first and sign in as big reg, then come back to this page.");
+      const id = JSON.parse(raw);
+      if (!id.token) throw new Error("Your saved sign-in has no session. Sign in again on the player, then retry.");
+      const res = await call("setBugHunter", { token: id.token, code: document.getElementById("code").value.trim(), on: document.getElementById("on").checked });
+      if (!res.ok) throw new Error(res.error || "The grant was refused.");
+      out.className = "ok";
+      out.textContent = res.bugHunter ? ("Done. " + res.listener + " wears the bug now. Check the board.") : ("Done. The bug is off " + res.listener + ".");
+    } catch (e) {
+      out.className = "bad"; out.textContent = "Not done: " + e.message;
+    } finally { btn.disabled = false; }
+  });
+</script>

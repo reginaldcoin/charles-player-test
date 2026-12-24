@@ -406,8 +406,15 @@ function StartScreen({
             ? "Play cHam: the new Charles Hamilton drop, front to back"
             : "cHam drops Christmas Day 9am Eastern"
         }
-        className="nes-btn is-pink font-pixel absolute left-1/2 max-w-[92vw] -translate-x-1/2 px-6 py-4 text-center text-[13px] leading-[1.8] disabled:opacity-60 sm:text-[16px]"
-        style={{ bottom: "14vh" }}
+        className="nes-btn is-pink font-pixel px-6 py-4 text-center text-[13px] leading-[1.8] disabled:opacity-60 sm:text-[16px]"
+        style={{
+          position: "absolute",
+          bottom: "12vh",
+          left: "50%",
+          transform: "translateX(-50%)",
+          maxWidth: "92vw",
+          whiteSpace: "nowrap",
+        }}
       >
         {chamReady ? "▶ PLAY #cHam" : `#cHam · DEC 25 · 9AM EST · ${countdown}`}
       </button>
