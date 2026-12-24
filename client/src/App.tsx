@@ -4814,7 +4814,28 @@ function Folders({
       e.count += 1;
       e.totalSec += t.durationSec ?? 0;
     });
-    return [...byProject.values()];
+    // Display dedupe: the catalog carries a few true duplicate folders
+    // (slug-named re-ingests, punctuation-only variants, and folders
+    // literally marked duplicate) with identical track sets. Show one
+    // folder per normalized name, keeping the proper-named copy.
+    // Version variants (Mastered, HD, louder, ruffs) normalize to
+    // different keys and stay. Catalog itself is untouched.
+    const keyOf = (p: string) =>
+      p
+        .toLowerCase()
+        .replace(/[\[(]\s*duplicate\s*[\])]/g, "")
+        .replace(/[^a-z0-9]/g, "");
+    const score = (e: FolderEntry) =>
+      (/duplicate/i.test(e.project) ? 0 : 4) +
+      (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(e.project) ? 0 : 2) +
+      (e.art ? 1 : 0);
+    const best = new Map<string, FolderEntry>();
+    for (const e of byProject.values()) {
+      const k = keyOf(e.project);
+      const cur = best.get(k);
+      if (!cur || score(e) > score(cur)) best.set(k, e);
+    }
+    return [...best.values()];
   }, []);
 
   const letters = useMemo(() => {
