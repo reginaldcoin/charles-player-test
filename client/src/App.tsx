@@ -390,7 +390,7 @@ function StartScreen({
         type="button"
         onClick={() => setLeaving("shuffle")}
         aria-label="Press start: enter the endless Charles Hamilton music player"
-        className="block bg-transparent"
+        className="nes-btn is-success block"
         style={{ marginTop: 56 }}
       >
         <span className="font-pixel block text-[18px] sm:text-[24px]">
