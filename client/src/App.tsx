@@ -359,79 +359,6 @@ function useChamCountdown(): string {
   return `${d}D ${pad(h)}:${pad(m)}:${pad(sec)}`;
 }
 
-/** Light dynamic snow: one fixed canvas, gentle drift, never in the way.
- *  Freeze guard (2026-12-24): phone playback froze after snow shipped.
- *  One loop only (running flag), hard stop on hidden/pagehide, ~30fps,
- *  DPR 1, fewer flakes: decoration never competes with audio. */
-function Snowfall() {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let w = 0, h = 0, raf = 0, running = false, last = 0;
-    type Flake = { x: number; y: number; r: number; s: number; p: number; a: number; pink: boolean };
-    let flakes: Flake[] = [];
-    const seed = () => {
-      w = window.innerWidth; h = window.innerHeight;
-      canvas.width = w; canvas.height = h;
-      canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
-      const n = Math.min(45, Math.max(22, Math.floor(w / 22)));
-      flakes = Array.from({ length: n }, () => ({
-        x: Math.random() * w, y: Math.random() * h,
-        r: 1 + Math.random() * 2.2, s: 0.5 + Math.random() * 1.1,
-        p: Math.random() * Math.PI * 2, a: 0.25 + Math.random() * 0.45,
-        pink: Math.random() < 0.18,
-      }));
-    };
-    const draw = (t: number) => {
-      raf = 0;
-      if (!running || document.hidden) { running = false; return; }
-      if (t - last >= 33) {
-        last = t;
-        ctx.clearRect(0, 0, w, h);
-        for (const f of flakes) {
-          ctx.beginPath();
-          ctx.arc(f.x + Math.sin(t / 1600 + f.p) * 12, f.y, f.r, 0, Math.PI * 2);
-          ctx.fillStyle = f.pink ? `rgba(255,105,180,${f.a})` : `rgba(165,195,230,${f.a})`;
-          ctx.fill();
-          f.y += f.s;
-          if (f.y > h + 4) { f.y = -4; f.x = Math.random() * w; }
-        }
-      }
-      if (!reduced) raf = requestAnimationFrame(draw); else running = false;
-    };
-    const start = () => {
-      if (reduced || running || document.hidden) return;
-      running = true; last = 0;
-      raf = requestAnimationFrame(draw);
-    };
-    const stop = () => {
-      running = false;
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
-    };
-    const onVis = () => { if (document.hidden) stop(); else start(); };
-    seed();
-    if (reduced) { running = true; draw(0); running = false; }
-    else start();
-    window.addEventListener("resize", seed);
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pagehide", stop);
-    window.addEventListener("pageshow", start);
-    return () => {
-      stop();
-      window.removeEventListener("resize", seed);
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pagehide", stop);
-      window.removeEventListener("pageshow", start);
-    };
-  }, []);
-  return <canvas ref={ref} aria-hidden style={{ position: "fixed", inset: 0, zIndex: 60, pointerEvents: "none" }} />;
-}
-
 function StartScreen({
   onStart,
   chamReady,
@@ -3078,7 +3005,6 @@ export function App() {
       onPointerDown={pokeActivity}
     >
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <Snowfall />
 
       {!booted && (
         <StartScreen onStart={pressStart} chamReady={chamIndices().length > 0} />
