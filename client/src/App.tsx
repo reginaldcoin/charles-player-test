@@ -359,6 +359,57 @@ function useChamCountdown(): string {
   return `${d}D ${pad(h)}:${pad(m)}:${pad(sec)}`;
 }
 
+/** Light dynamic snow: one fixed canvas, gentle drift, never in the way. */
+function Snowfall() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let w = 0, h = 0, raf = 0;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    type Flake = { x: number; y: number; r: number; s: number; p: number; a: number; pink: boolean };
+    let flakes: Flake[] = [];
+    const seed = () => {
+      w = window.innerWidth; h = window.innerHeight;
+      canvas.width = w * dpr; canvas.height = h * dpr;
+      canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const n = Math.min(80, Math.max(35, Math.floor(w / 14)));
+      flakes = Array.from({ length: n }, () => ({
+        x: Math.random() * w, y: Math.random() * h,
+        r: 1 + Math.random() * 2.4, s: 0.25 + Math.random() * 0.65,
+        p: Math.random() * Math.PI * 2, a: 0.25 + Math.random() * 0.45,
+        pink: Math.random() < 0.18,
+      }));
+    };
+    const draw = (t: number) => {
+      ctx.clearRect(0, 0, w, h);
+      for (const f of flakes) {
+        const sway = Math.sin(t / 1600 + f.p) * 14;
+        ctx.beginPath();
+        ctx.arc(f.x + sway, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = f.pink ? `rgba(255,105,180,${f.a})` : `rgba(165,195,230,${f.a})`;
+        ctx.fill();
+        if (!reduced) {
+          f.y += f.s;
+          f.x += Math.sin(t / 2400 + f.p) * 0.18;
+          if (f.y > h + 4) { f.y = -4; f.x = Math.random() * w; }
+        }
+      }
+      if (!reduced && !document.hidden) raf = requestAnimationFrame(draw);
+    };
+    const onVis = () => { if (!document.hidden && !reduced) { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); } };
+    seed(); draw(0);
+    window.addEventListener("resize", seed);
+    document.addEventListener("visibilitychange", onVis);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", seed); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
+  return <canvas ref={ref} aria-hidden style={{ position: "fixed", inset: 0, zIndex: 60, pointerEvents: "none" }} />;
+}
+
 function StartScreen({
   onStart,
   chamReady,
@@ -3003,6 +3054,7 @@ export function App() {
       onPointerDown={pokeActivity}
     >
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <Snowfall />
 
       {!booted && (
         <StartScreen onStart={pressStart} chamReady={chamIndices().length > 0} />
