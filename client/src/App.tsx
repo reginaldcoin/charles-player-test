@@ -780,7 +780,7 @@ function loadIdentity(): Identity | null {
   }
 }
 
-type View = "player" | "standings" | "road" | "backroom" | "song";
+type View = "player" | "folders" | "standings" | "road" | "backroom" | "song";
 
 type BoardData = ApiResponse<typeof api, "getBoard">;
 type LoveBoardData = ApiResponse<typeof api, "getLoveBoard">;
@@ -1047,7 +1047,7 @@ export function App() {
   // edits show live); a row press on a finished list re-arms it.
   const [playlistWin, setPlaylistWin] = useState<{
     name: string;
-    source: "hearts" | "loved" | "cham";
+    source: "hearts" | "loved" | "cham" | "project";
     tracks: number[];
   } | null>(null);
   const [playlistOpen, setPlaylistOpen] = useState(false);
@@ -2228,7 +2228,7 @@ export function App() {
   const openPlaylist = useCallback(
     (
       name: string,
-      source: "hearts" | "loved" | "cham",
+      source: "hearts" | "loved" | "cham" | "project",
       indices: number[],
       startPos = 0,
     ) => {
@@ -2250,7 +2250,7 @@ export function App() {
   const openPlaylistEntries = useCallback(
     (
       name: string,
-      source: "hearts" | "loved" | "cham",
+      source: "hearts" | "loved" | "cham" | "project",
       entries: { title: string; project: string }[],
     ) => {
       const indices: number[] = [];
@@ -3549,6 +3549,14 @@ export function App() {
           />
         </section>
 
+        {view === "folders" && (
+          <Folders
+            onOpenProject={(project, indices) =>
+              openPlaylist(project, "project", indices)
+            }
+          />
+        )}
+
         {/* =========================== STANDINGS =========================== */}
         {view === "standings" && (
           <Standings
@@ -3612,11 +3620,12 @@ export function App() {
           wears the site's lead pink */}
       <nav
         aria-label="Views"
-        className="chrome sticky bottom-0 grid grid-cols-3 border-t-4 border-[var(--border)] bg-[var(--bg)]"
+        className="chrome sticky bottom-0 grid grid-cols-4 border-t-4 border-[var(--border)] bg-[var(--bg)]"
       >
         {(
           [
             ["player", "ZONE 00"],
+            ["folders", "FOLDERS"],
             ["standings", "STANDINGS"],
             ["road", "MY ROAD"],
           ] as [View, string][]
@@ -3761,7 +3770,7 @@ function PlaylistWindow({
   onNext,
 }: {
   name: string;
-  source: "hearts" | "loved" | "cham";
+  source: "hearts" | "loved" | "cham" | "project";
   tracks: number[];
   pos: number;
   nowIdx: number;
@@ -3789,7 +3798,9 @@ function PlaylistWindow({
           <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
             {source === "hearts"
               ? "Every song you hearted, in order. Tap a row to jump."
-              : source === "cham"
+              : source === "project"
+                ? "The whole folder, front to back. Tap a row to jump."
+                : source === "cham"
                 ? "#cHam — the new drop, front to back. Tap a row to jump."
                 : "The top 25 by hearts, in rank order. Tap a row to jump."}
           </p>
@@ -4722,6 +4733,293 @@ function MostLoved({
             </BoardWindow>
           )}
         </>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// FOLDERS — browse every project by cover and name. Grid first (the art
+// Drew recovered carries it), list when you want density. Search, A-Z
+// jump chips, sort by name or size. Rows render in pages of 60 behind
+// an IntersectionObserver sentinel and covers lazy-load, so 440 folders
+// scroll light on a phone. A tap opens the folder as a playlist.
+// ---------------------------------------------------------------------------
+
+interface FolderEntry {
+  project: string;
+  indices: number[];
+  count: number;
+  totalSec: number;
+  art: string | null;
+  letter: string;
+}
+
+const FOLDER_PAGE = 60;
+
+function folderLetter(project: string): string {
+  const c = project.replace(/^[^A-Za-z0-9]+/, "").charAt(0).toUpperCase();
+  return /[A-Z]/.test(c) ? c : "#";
+}
+
+function FolderCover({ entry, className }: { entry: FolderEntry; className: string }) {
+  const [broken, setBroken] = useState(false);
+  if (!entry.art || broken) {
+    return (
+      <span className={`flex items-center justify-center border-2 border-[var(--border)] bg-[var(--bg)] ${className}`} aria-hidden>
+        <span className="font-pixel text-[20px] text-[var(--accent)]">{entry.letter}</span>
+      </span>
+    );
+  }
+  return (
+    <img
+      src={entry.art}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onError={() => setBroken(true)}
+      className={`border-2 border-[var(--border)] object-cover ${className}`}
+    />
+  );
+}
+
+function Folders({
+  onOpenProject,
+}: {
+  onOpenProject: (project: string, indices: number[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [letter, setLetter] = useState<string>("ALL");
+  const [mode, setMode] = useState<"grid" | "list">("grid");
+  const [sort, setSort] = useState<"az" | "size">("az");
+  const [shown, setShown] = useState(FOLDER_PAGE);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const folders = useMemo<FolderEntry[]>(() => {
+    const byProject = new Map<string, FolderEntry>();
+    CATALOG.forEach((t, i) => {
+      let e = byProject.get(t.project);
+      if (!e) {
+        e = {
+          project: t.project,
+          indices: [],
+          count: 0,
+          totalSec: 0,
+          art: projectArtUrl(t.project),
+          letter: folderLetter(t.project),
+        };
+        byProject.set(t.project, e);
+      }
+      e.indices.push(i);
+      e.count += 1;
+      e.totalSec += t.durationSec ?? 0;
+    });
+    return [...byProject.values()];
+  }, []);
+
+  const letters = useMemo(() => {
+    const present = new Set(folders.map((f) => f.letter));
+    return ["ALL", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""), "#"].filter(
+      (l) => l === "ALL" || present.has(l),
+    );
+  }, [folders]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = folders.filter(
+      (f) =>
+        (letter === "ALL" || f.letter === letter) &&
+        (!q || f.project.toLowerCase().includes(q)),
+    );
+    list.sort((a, b) =>
+      sort === "size"
+        ? b.count - a.count || a.project.localeCompare(b.project)
+        : a.project.localeCompare(b.project, undefined, { sensitivity: "base" }),
+    );
+    return list;
+  }, [folders, query, letter, sort]);
+
+  useEffect(() => {
+    setShown(FOLDER_PAGE);
+  }, [query, letter, sort, mode]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setShown((n) => Math.min(n + FOLDER_PAGE, visible.length));
+        }
+      },
+      { rootMargin: "600px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visible.length]);
+
+  const page = visible.slice(0, shown);
+  const withArt = folders.filter((f) => f.art).length;
+
+  return (
+    <section aria-label="Folders" className="px-4 pb-8 pt-4">
+      <div className="nes-container with-title px-4 py-3">
+        <h3 className="title column-title font-pixel text-[11px]">FOLDERS</h3>
+        <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
+          {folders.length} projects · {withArt} with covers · tap one, it
+          plays front to back
+        </p>
+        <div className="mt-3 flex items-stretch gap-2">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+            }}
+            placeholder="Find a folder…"
+            aria-label="Search folders by project name"
+            className="nes-input is-dark min-w-0 flex-1 text-[16px]"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="nes-btn is-purple shrink-0 px-3"
+              aria-label="Clear folder search"
+            >
+              <span className="font-pixel text-[11px]">CLEAR</span>
+            </button>
+          )}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={mode === "grid"}
+            onClick={() => setMode("grid")}
+            className={`nes-btn min-h-[44px] px-3 ${mode === "grid" ? "is-pink" : ""}`}
+          >
+            <span className="font-pixel text-[11px]">▦ GRID</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === "list"}
+            onClick={() => setMode("list")}
+            className={`nes-btn min-h-[44px] px-3 ${mode === "list" ? "is-pink" : ""}`}
+          >
+            <span className="font-pixel text-[11px]">☰ LIST</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={sort === "size"}
+            onClick={() => setSort(sort === "az" ? "size" : "az")}
+            className={`nes-btn min-h-[44px] px-3 ${sort === "size" ? "is-success" : ""}`}
+          >
+            <span className="font-pixel text-[11px]">
+              {sort === "az" ? "A–Z" : "BIGGEST"}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        aria-label="Jump by letter"
+        className="sticky top-0 z-20 -mx-4 mt-3 flex gap-1 overflow-x-auto bg-[var(--bg)] px-4 py-2"
+        style={{ scrollbarWidth: "none" }}
+      >
+        {letters.map((l) => (
+          <button
+            key={l}
+            type="button"
+            aria-pressed={letter === l}
+            aria-label={l === "ALL" ? "All folders" : `Folders starting with ${l}`}
+            onClick={() => setLetter(l)}
+            className={`font-pixel min-h-[44px] shrink-0 border-2 border-[var(--border)] px-3 text-[11px] ${
+              letter === l
+                ? "bg-[var(--accent)] text-white"
+                : "bg-[var(--bg)] text-[var(--text)]"
+            }`}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+
+      <p className="font-data pt-2 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+        {visible.length} {visible.length === 1 ? "folder" : "folders"}
+        {letter !== "ALL" ? ` · ${letter}` : ""}
+        {query.trim() ? ` · “${query.trim()}”` : ""}
+      </p>
+
+      {visible.length === 0 ? (
+        <p className="py-10 text-base leading-relaxed">
+          No folder matches. Clear the search or pick another letter.
+        </p>
+      ) : mode === "grid" ? (
+        <ul className="mt-3 grid grid-cols-2 gap-3 min-[520px]:grid-cols-3 lg:grid-cols-4">
+          {page.map((f) => (
+            <li key={f.project}>
+              <button
+                type="button"
+                onClick={() => onOpenProject(f.project, f.indices)}
+                aria-label={`Play ${f.project}, ${f.count} songs`}
+                className="block w-full text-left active:translate-y-[2px]"
+              >
+                <span className="relative block">
+                  <FolderCover entry={f} className="aspect-square w-full" />
+                  <span className="font-pixel absolute bottom-2 right-2 bg-black/75 px-2 py-1 text-[10px] text-white">
+                    ▶ {f.count}
+                  </span>
+                </span>
+                <span className="mt-2 block break-words text-[15px] font-medium leading-snug">
+                  {f.project}
+                </span>
+                <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                  {f.count} {f.count === 1 ? "song" : "songs"}
+                  {f.totalSec > 0 ? ` · ${fmtTime(f.totalSec)}` : ""}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="mt-2">
+          {page.map((f) => (
+            <li key={f.project} className="border-b border-[var(--border)] py-2">
+              <button
+                type="button"
+                onClick={() => onOpenProject(f.project, f.indices)}
+                aria-label={`Play ${f.project}, ${f.count} songs`}
+                className="flex min-h-[64px] w-full items-center gap-3 text-left active:translate-y-[1px]"
+              >
+                <FolderCover entry={f} className="h-14 w-14 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words text-[16px] font-medium leading-snug">
+                    {f.project}
+                  </span>
+                  <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                    {f.count} {f.count === 1 ? "song" : "songs"}
+                    {f.totalSec > 0 ? ` · ${fmtTime(f.totalSec)}` : ""}
+                  </span>
+                </span>
+                <span className="font-pixel shrink-0 text-[14px] text-[var(--accent)]">▶</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div ref={sentinelRef} aria-hidden className="h-8" />
+      {shown < visible.length && (
+        <button
+          type="button"
+          onClick={() => setShown((n) => Math.min(n + FOLDER_PAGE, visible.length))}
+          className="nes-btn is-primary mx-auto block min-h-[48px] px-5"
+        >
+          <span className="font-pixel text-[11px]">
+            MORE FOLDERS · {visible.length - shown} LEFT
+          </span>
+        </button>
       )}
     </section>
   );
