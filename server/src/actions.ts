@@ -62,6 +62,26 @@ const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 // sessions open the track board; every other caller gets a closed door.
 const OPERATOR_CODES = ["ld.LS3qH5c", "4ACX6Obxg/"];
 
+// Site headlines dedupe on their words: several ships in a row can
+// carry the same Headline trailer, and the History feed should say
+// it once. Normalizing whitespace and case means a re-ship that only
+// re-spaces the line still counts as the same headline.
+function normalizeHeadline(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+async function findSiteUpdateByHeadline(
+  db: Db,
+  text: string,
+): Promise<{ id: number } | null> {
+  const wanted = normalizeHeadline(text);
+  const rows = await db
+    .select({ id: schema.siteUpdates.id, text: schema.siteUpdates.text })
+    .from(schema.siteUpdates)
+    .orderBy(desc(schema.siteUpdates.id));
+  return rows.find((r) => normalizeHeadline(r.text) === wanted) ?? null;
+}
+
 // ---------------------------------------------------------------------------
 // Password hashing — slow KDF only, executed host-side via the privileged
 // contract (Argon2id; see server/src/privileged.ts). Action code never
@@ -2474,7 +2494,19 @@ export const Actions = {
       // AND go back as their own list: the merged cap is 50 items and
       // crossings mint far faster than updates land, so an update
       // falls out of the stream within hours while its row lives on.
-      const updateItems: Item[] = updates.map((u) => ({
+      const seenHeadlines = new Set<string>();
+      const updateItems: Item[] = [...updates]
+        .sort(
+          (a, b) =>
+            b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id,
+        )
+        .filter((u) => {
+          const key = normalizeHeadline(u.text);
+          if (seenHeadlines.has(key)) return false;
+          seenHeadlines.add(key);
+          return true;
+        })
+        .map((u) => ({
         kind: "update",
         id: u.id,
         atMs: u.createdAt.getTime(),
@@ -2534,6 +2566,10 @@ export const Actions = {
       const text = args.text.trim();
       if (!text) {
         return { ok: false, error: "Say something first.", id: null };
+      }
+      const duplicate = await findSiteUpdateByHeadline(db, text);
+      if (duplicate) {
+        return { ok: true, error: null, id: duplicate.id };
       }
       const inserted = await db
         .insert(schema.siteUpdates)
@@ -2633,6 +2669,12 @@ export const Actions = {
           id: existing[0]?.id ?? null,
           deduped: true,
         };
+      }
+      // Same words, new commit: still a duplicate headline. Several
+      // ships in a row carrying one Headline trailer say it once.
+      const duplicate = await findSiteUpdateByHeadline(db, text);
+      if (duplicate) {
+        return { ok: true, error: null, id: duplicate.id, deduped: true };
       }
       try {
         const inserted = await db
