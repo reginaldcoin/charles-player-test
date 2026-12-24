@@ -390,9 +390,12 @@ function StartScreen({
         type="button"
         onClick={() => setLeaving("shuffle")}
         aria-label="Press start: enter the endless Charles Hamilton music player"
-        className="font-pixel mt-14 block bg-transparent text-[18px] leading-none sm:text-[24px]"
+        className="block bg-transparent"
+        style={{ marginTop: 56 }}
       >
-        PRESS START
+        <span className="font-pixel block text-[18px] sm:text-[24px]">
+          PRESS START
+        </span>
       </button>
       <button
         type="button"
@@ -403,7 +406,8 @@ function StartScreen({
             ? "Play cHam: the new Charles Hamilton drop, front to back"
             : "cHam drops Christmas Day 9am Eastern"
         }
-        className="nes-btn is-pink font-pixel mt-10 max-w-[92vw] px-6 py-4 text-center text-[13px] leading-[1.8] disabled:opacity-60 sm:text-[16px]"
+        className="nes-btn is-pink font-pixel absolute left-1/2 max-w-[92vw] -translate-x-1/2 px-6 py-4 text-center text-[13px] leading-[1.8] disabled:opacity-60 sm:text-[16px]"
+        style={{ bottom: "14vh" }}
       >
         {chamReady ? "▶ PLAY #cHam" : `#cHam · DEC 25 · 9AM EST · ${countdown}`}
       </button>
