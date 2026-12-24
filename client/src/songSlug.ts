@@ -10,7 +10,7 @@
 // entry stands.
 // ===========================================================================
 
-import { CATALOG, type CatalogTrack } from "./catalog";
+import { CATALOG, PROJECT_ALIASES, type CatalogTrack } from "./catalog";
 
 function slugifyPart(s: string): string {
   return s
@@ -52,9 +52,25 @@ export function songClipPath(idx: number): string {
   return `/clip/${SLUG_BY_INDEX[idx] ?? ""}`;
 }
 
-/** The catalog index a slug names, or -1 when no track owns it. */
+/** The catalog index a slug names, or -1 when no track owns it.
+ *  Share links minted under a reconciled duplicate folder still land
+ *  on the kept copy: its project-slug prefix swaps to the keeper's,
+ *  and a collision suffix (-2) left by a removed duplicate falls
+ *  back to the base slug. */
 export function songIndexFromSlug(slug: string): number {
-  return INDEX_BY_SLUG.get(slug) ?? -1;
+  const direct = INDEX_BY_SLUG.get(slug);
+  if (direct !== undefined) return direct;
+  for (const [dupe, keeper] of Object.entries(PROJECT_ALIASES)) {
+    const dupePrefix = `${slugifyPart(dupe)}--`;
+    if (slug.startsWith(dupePrefix)) {
+      const swapped = `${slugifyPart(keeper)}--${slug.slice(dupePrefix.length)}`;
+      const idx = INDEX_BY_SLUG.get(swapped);
+      if (idx !== undefined) return idx;
+    }
+  }
+  const base = slug.replace(/-2$/, "");
+  if (base !== slug) return INDEX_BY_SLUG.get(base) ?? -1;
+  return -1;
 }
 
 /** The track a slug names, or undefined when no track owns it. */

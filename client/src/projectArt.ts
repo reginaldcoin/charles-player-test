@@ -1,7 +1,7 @@
 // Project cover art: covers pushed to R2 as <Project>/cover.jpg
-// beside the songs. 396 of 440 projects have art (63 from the
+// beside the songs. 386 of 430 projects have art (63 from the
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
-// 2026-12-24); the other 44 fall back to the logo. Seven project
+// 2026-12-24, minus 10 duplicate folders reconciled the same day); the other 44 fall back to the logo. Seven project
 // names carry an ellipsis the Cloudflare API firewall rejects in a
 // key, so those covers live under covers/<slug>.jpg instead.
 
@@ -17,10 +17,7 @@ function enc(seg: string): string {
 const PROJECTS_WITH_ART = new Set<string>([
   "A Bad Representation of Ugly",
   "A Shot in the Dark",
-  "a-bad-representation-of-ugly",
-  "a-shot-in-the-dark",
   "Abandoned Nature Walks",
-  "abandoned-nature-walks",
   "Adam Or God",
   "African Child Pornography",
   "Al Simmon's Wedding Ring",
@@ -37,7 +34,6 @@ const PROJECTS_WITH_ART = new Set<string>([
   "Antithesis",
   "Apocalyptic Rebellion",
   "Apple's Album",
-  "apples-album",
   "Arguments With Briana",
   "Arguments With Briana: When I Wanna Wonder",
   "Ashamed Of Our Tears",
@@ -47,7 +43,6 @@ const PROJECTS_WITH_ART = new Set<string>([
   "AtariDream5",
   "Atlantis And A... ('08, '09, '10)",
   "ATTPD (...And Then They Played Dilla)",
-  "ATTPD (And Then They Played Dilla) [Duplicate]",
   "ATTPD 2: FUCK HOUSE SHOES (All Caps, With Dilla's Permission)",
   "ATTPD 3: Life Sentence",
   "ATTPD 4: The Nastiest, Freakiest, Ratchetist Tribute You Could Ever Hear",
@@ -296,10 +291,8 @@ const PROJECTS_WITH_ART = new Set<string>([
   "T.A.F.A.T.U.",
   "T.A.F.I.E.2Much: One 4 FDA",
   "T.A.F.I.E.T.U.",
-  "Tafie2much_ One 4 FDA",
   "Tarot Freestyle",
   "Tears Of A Clown",
-  "Thank You Dr Doom",
   "Thank You, Dr. Doom",
   "That's Charles Hamilton",
   "The 9th Blackout",
@@ -346,7 +339,6 @@ const PROJECTS_WITH_ART = new Set<string>([
   "The L Word IV: She's a Subtitle",
   "The L Word V: Madonna's Submission",
   "The L Word: Off the Hook",
-  "The L Word: Off the Hook (duplicate)",
   "The L Word: Ultimate",
   "The Left Turntabl",
   "The Madness Album",
@@ -375,10 +367,8 @@ const PROJECTS_WITH_ART = new Set<string>([
   "The Virgin's Suicide",
   "The Zone",
   "This Perfect 3-Song Mixtape",
-  "This Perfect 3-Song Mixtape (duplicate)",
   "This Perfect Life",
   "This Perfect Life (Mastered)",
-  "This Perfect Life (Mastered) (duplicate)",
   "Timeless Turbo",
   "To See Nicole",
   "To See Nicole (final)",

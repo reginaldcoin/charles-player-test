@@ -15,7 +15,7 @@ import {
   type HeartArgs,
   type HeartToggleCore,
 } from "./heartToggle";
-import { ARTIST, CATALOG, type CatalogTrack } from "./catalog";
+import { ARTIST, CATALOG, canonicalProject, type CatalogTrack } from "./catalog";
 import {
   decideAdvance,
   peekSetNext,
@@ -1116,7 +1116,7 @@ export function App() {
   const nowHearted =
     !!nowTrack &&
     !!roadLite.data?.favorites.some(
-      (f) => f.trackTitle === nowTrack.title && f.project === nowTrack.project,
+      (f) => f.trackTitle === nowTrack.title && canonicalProject(f.project) === nowTrack.project,
     );
 
   // The song page's heart: its own toggle core (one per surface, like
@@ -1127,7 +1127,7 @@ export function App() {
   const songHearted =
     !!songTrack &&
     !!roadLite.data?.favorites.some(
-      (f) => f.trackTitle === songTrack.title && f.project === songTrack.project,
+      (f) => f.trackTitle === songTrack.title && canonicalProject(f.project) === songTrack.project,
     );
 
   const openSong = useCallback((idx: number) => {
@@ -2256,7 +2256,7 @@ export function App() {
       const indices: number[] = [];
       for (const e of entries) {
         const idx = CATALOG.findIndex(
-          (t) => t.title === e.title && t.project === e.project,
+          (t) => t.title === e.title && t.project === canonicalProject(e.project),
         );
         if (idx >= 0) indices.push(idx);
       }
@@ -2384,7 +2384,7 @@ export function App() {
   const playRecent = useCallback(
     (trackTitle: string, project: string) => {
       let idx = CATALOG.findIndex(
-        (t) => t.title === trackTitle && t.project === project,
+        (t) => t.title === trackTitle && t.project === canonicalProject(project),
       );
       if (idx < 0) idx = CATALOG.findIndex((t) => t.title === trackTitle);
       if (idx >= 0) void playCatalogIndex(idx);
@@ -2876,7 +2876,7 @@ export function App() {
     if (!raw) return;
     const verdict = judgeResume(raw, Date.now(), (s) => {
       let i = CATALOG.findIndex(
-        (t) => t.title === s.title && t.project === s.project,
+        (t) => t.title === s.title && t.project === canonicalProject(s.project),
       );
       if (i < 0) i = CATALOG.findIndex((t) => t.src === s.src);
       return i;
@@ -3988,7 +3988,7 @@ function LovedRow({
   onPlayTrack: (trackTitle: string, project: string) => void;
 }) {
   const playable = CATALOG.some(
-    (x) => x.title === t.title && x.project === t.project,
+    (x) => x.title === t.title && x.project === canonicalProject(t.project),
   );
   const body = (
     <>
@@ -4603,7 +4603,7 @@ function MostLoved({
   const top = peak[0];
   const rest = peak.slice(1);
   const canPlay = (title: string, project: string) =>
-    CATALOG.some((t) => t.title === title && t.project === project);
+    CATALOG.some((t) => t.title === title && t.project === canonicalProject(project));
 
   return (
     <section aria-label="Most Loved" className="mt-6">
@@ -4819,7 +4819,8 @@ function Folders({
     // literally marked duplicate) with identical track sets. Show one
     // folder per normalized name, keeping the proper-named copy.
     // Version variants (Mastered, HD, louder, ruffs) normalize to
-    // different keys and stay. Catalog itself is untouched.
+    // different keys and stay. The known true dupes left the catalog
+    // 2026-12-24; this stays as a display guard.
     const keyOf = (p: string) =>
       p
         .toLowerCase()
