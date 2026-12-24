@@ -373,9 +373,6 @@ function StartScreen({
       <span className="font-pixel absolute right-5 top-5 text-[13px] sm:text-[16px]">
         ZONE 00
       </span>
-      <span className="font-pixel absolute left-5 top-5 text-[13px] sm:text-[16px]">
-        #cHam
-      </span>
       <PixelSkull
         grid={100}
         dissolve={leaving !== null}
@@ -391,6 +388,14 @@ function StartScreen({
       </span>
       <button
         type="button"
+        onClick={() => setLeaving("shuffle")}
+        aria-label="Press start: enter the endless Charles Hamilton music player"
+        className="font-pixel mt-14 block bg-transparent text-[18px] leading-none sm:text-[24px]"
+      >
+        PRESS START
+      </button>
+      <button
+        type="button"
         onClick={() => setLeaving("cham")}
         disabled={!chamReady}
         aria-label={
@@ -398,26 +403,15 @@ function StartScreen({
             ? "Play cHam: the new Charles Hamilton drop, front to back"
             : "cHam drops Christmas Day 9am Eastern"
         }
-        className="nes-btn is-pink font-pixel mt-12 px-8 py-4 text-[16px] disabled:opacity-60 sm:text-[20px]"
+        className="nes-btn is-pink font-pixel mt-10 max-w-[92vw] px-6 py-4 text-center text-[13px] leading-[1.8] disabled:opacity-60 sm:text-[16px]"
       >
-        {chamReady ? "▶ PLAY cHam" : `cHam · DEC 25 · 9AM EST · ${countdown}`}
+        {chamReady ? "▶ PLAY #cHam" : `#cHam · DEC 25 · 9AM EST · ${countdown}`}
       </button>
-      <button
-        type="button"
-        onClick={() => setLeaving("shuffle")}
-        aria-label="Press start: enter the endless Charles Hamilton music player"
-        className="font-pixel mt-8 block text-[18px] sm:text-[24px]"
-      >
-        PRESS START
-      </button>
-      <span className="font-data mt-3 block text-[11px] uppercase tracking-[0.12em]">
-        Press start shuffles the whole catalog
-      </span>
       <span
         className="font-pixel absolute bottom-5 left-0 right-0 text-center text-[9px]"
         style={{ color: "#FF69B4" }}
       >
-        {APP_VERSION} · #cHam
+        {APP_VERSION}
       </span>
     </div>
   );
