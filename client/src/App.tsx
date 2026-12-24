@@ -5393,6 +5393,89 @@ function MyRoad({
         </div>
       </div>
 
+      {/* Your hearts — moved up under rank (Drew, Dec 24): collapsed
+          preview, whole list only inside the playlist window. */}
+      <div className="px-4 pt-4">
+        <div className="nes-container px-4 py-4">
+        <h3 className="column-title font-pixel text-[20px] leading-relaxed">
+          YOUR HEARTS
+        </h3>
+        {data.favorites.length === 0 ? (
+          <p className="mt-3 text-base leading-relaxed">
+            Nothing hearted yet.
+          </p>
+        ) : (
+          <>
+          <button
+            type="button"
+            onClick={() => onPlayHeartsPlaylist(data.favorites)}
+            className="nes-btn is-green font-pixel mt-3 px-4 py-3 text-[12px]"
+          >
+            ▶ PLAY THE LIST
+          </button>
+          <p className="font-data mt-3 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+            {data.favorites.length}{" "}
+            {data.favorites.length === 1 ? "song" : "songs"} hearted.
+            {data.favorites.length > 3
+              ? " Preview only, the whole list opens when you press play."
+              : ""}
+          </p>
+          <ul>
+            {data.favorites.slice(0, 3).map((f) => (
+              <li
+                key={`${f.trackTitle}::${f.project}`}
+                className="flex items-baseline gap-3 border-b border-[var(--border)] py-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => onPlayTrack(f.trackTitle, f.project)}
+                  aria-label={`Play ${f.trackTitle}`}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <span className="block break-words text-[16px] font-medium leading-snug">
+                    <span aria-hidden className="mr-2 text-[var(--accent)]">
+                      ▶
+                    </span>
+                    {f.trackTitle}
+                  </span>
+                  <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                    {f.project} · hearted{" "}
+                    {new Date(f.heartedAt).toLocaleDateString()}
+                  </span>
+                </button>
+                <HeartButton
+                  size="row"
+                  hearted={heart.display(true, {
+                    trackTitle: f.trackTitle,
+                    project: f.project,
+                  })}
+                  savedHearted={true}
+                  pending={heart.isPending({
+                    trackTitle: f.trackTitle,
+                    project: f.project,
+                  })}
+                  label={
+                    heart.display(true, {
+                      trackTitle: f.trackTitle,
+                      project: f.project,
+                    })
+                      ? `Unheart ${f.trackTitle}`
+                      : `Heart ${f.trackTitle}`
+                  }
+                  onToggle={() =>
+                    heart.toggle(
+                      { trackTitle: f.trackTitle, project: f.project },
+                      true,
+                    )
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+          </>
+        )}
+        </div>
+      </div>
       {/* Today under the cap */}
       <div className="px-4 pt-4">
         <div className="nes-container px-4 py-4">
@@ -5535,81 +5618,6 @@ function MyRoad({
               </li>
             ))}
           </ul>
-        )}
-        </div>
-      </div>
-      {/* Your hearts — the shelf of hearted songs, playable in place */}
-      <div className="px-4 pt-4">
-        <div className="nes-container px-4 py-4">
-        <h3 className="column-title font-pixel text-[20px] leading-relaxed">
-          YOUR HEARTS
-        </h3>
-        {data.favorites.length === 0 ? (
-          <p className="mt-3 text-base leading-relaxed">
-            Nothing hearted yet.
-          </p>
-        ) : (
-          <>
-          <button
-            type="button"
-            onClick={() => onPlayHeartsPlaylist(data.favorites)}
-            className="nes-btn is-green font-pixel mt-3 px-4 py-3 text-[12px]"
-          >
-            ▶ PLAY THE LIST
-          </button>
-          <ul>
-            {data.favorites.map((f) => (
-              <li
-                key={`${f.trackTitle}::${f.project}`}
-                className="flex items-baseline gap-3 border-b border-[var(--border)] py-3"
-              >
-                <button
-                  type="button"
-                  onClick={() => onPlayTrack(f.trackTitle, f.project)}
-                  aria-label={`Play ${f.trackTitle}`}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <span className="block break-words text-[16px] font-medium leading-snug">
-                    <span aria-hidden className="mr-2 text-[var(--accent)]">
-                      ▶
-                    </span>
-                    {f.trackTitle}
-                  </span>
-                  <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
-                    {f.project} · hearted{" "}
-                    {new Date(f.heartedAt).toLocaleDateString()}
-                  </span>
-                </button>
-                <HeartButton
-                  size="row"
-                  hearted={heart.display(true, {
-                    trackTitle: f.trackTitle,
-                    project: f.project,
-                  })}
-                  savedHearted={true}
-                  pending={heart.isPending({
-                    trackTitle: f.trackTitle,
-                    project: f.project,
-                  })}
-                  label={
-                    heart.display(true, {
-                      trackTitle: f.trackTitle,
-                      project: f.project,
-                    })
-                      ? `Unheart ${f.trackTitle}`
-                      : `Heart ${f.trackTitle}`
-                  }
-                  onToggle={() =>
-                    heart.toggle(
-                      { trackTitle: f.trackTitle, project: f.project },
-                      true,
-                    )
-                  }
-                />
-              </li>
-            ))}
-          </ul>
-          </>
         )}
         </div>
       </div>
