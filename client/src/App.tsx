@@ -342,6 +342,23 @@ function ProjectArt({ project }: { project: string }) {
  *  The press plays the bowskull's pixel dissolve first, then the
  *  screen hands over to the player. The build version, read from
  *  package.json, rides the bottom edge in the house pink. */
+/** Countdown to the #cHam drop: Dec 25, 2026, 9am EST (14:00 UTC). */
+const CHAM_DROP_MS = Date.UTC(2026, 11, 25, 14, 0, 0);
+function useChamCountdown(): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const left = Math.max(0, CHAM_DROP_MS - now);
+  const d = Math.floor(left / 86400000);
+  const h = Math.floor(left / 3600000) % 24;
+  const m = Math.floor(left / 60000) % 60;
+  const sec = Math.floor(left / 1000) % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d}D ${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
+
 function StartScreen({
   onStart,
   chamReady,
@@ -350,6 +367,7 @@ function StartScreen({
   chamReady: boolean;
 }) {
   const [leaving, setLeaving] = useState<"shuffle" | "cham" | null>(null);
+  const countdown = useChamCountdown();
   return (
     <div className="fixed inset-0 z-50 flex w-full flex-col items-center justify-center bg-white text-black">
       <span className="font-pixel absolute right-5 top-5 text-[13px] sm:text-[16px]">
@@ -382,7 +400,7 @@ function StartScreen({
         }
         className="nes-btn is-pink font-pixel mt-12 px-8 py-4 text-[16px] disabled:opacity-60 sm:text-[20px]"
       >
-        {chamReady ? "▶ PLAY cHam" : "cHam · DEC 25 · 9AM EST"}
+        {chamReady ? "▶ PLAY cHam" : `cHam · DEC 25 · 9AM EST · ${countdown}`}
       </button>
       <button
         type="button"
@@ -692,6 +710,7 @@ type TrackBoardData = ApiResponse<typeof api, "getTrackBoard">;
 
 export function App() {
   const queryClient = useQueryClient();
+  const chamCountdown = useChamCountdown();
   // A cold open on a song address (/s/<slug>) lands on that song's page,
   // not the player home: the boot view and the boot song both read the
   // path the page was served under. An unresolvable slug still opens
@@ -3060,7 +3079,7 @@ export function App() {
             >
               {chamIndices().length > 0
                 ? "▶ PLAY cHam — THE NEW DROP, FRONT TO BACK"
-                : "cHam · CHRISTMAS DAY · 9AM EST"}
+                : `cHam · CHRISTMAS DAY · 9AM EST · ${chamCountdown}`}
             </button>
           </div>
 
