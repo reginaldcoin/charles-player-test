@@ -50,6 +50,7 @@ import { PixelSkull } from "./PixelSkull";
 import { artworkFor } from "./mediaArtwork";
 import { projectArtUrl } from "./projectArt";
 import { APP_VERSION } from "./version";
+import { chamIndices } from "./cham";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -341,22 +342,26 @@ function ProjectArt({ project }: { project: string }) {
  *  The press plays the bowskull's pixel dissolve first, then the
  *  screen hands over to the player. The build version, read from
  *  package.json, rides the bottom edge in the house pink. */
-function StartScreen({ onStart }: { onStart: () => void }) {
-  const [leaving, setLeaving] = useState(false);
+function StartScreen({
+  onStart,
+  chamReady,
+}: {
+  onStart: (mode: "shuffle" | "cham") => void;
+  chamReady: boolean;
+}) {
+  const [leaving, setLeaving] = useState<"shuffle" | "cham" | null>(null);
   return (
-    <button
-      type="button"
-      onClick={() => setLeaving(true)}
-      aria-label="Press start: enter the endless Charles Hamilton music player"
-      className="fixed inset-0 z-50 flex w-full flex-col items-center justify-center bg-white text-black"
-    >
+    <div className="fixed inset-0 z-50 flex w-full flex-col items-center justify-center bg-white text-black">
       <span className="font-pixel absolute right-5 top-5 text-[13px] sm:text-[16px]">
         ZONE 00
       </span>
+      <span className="font-pixel absolute left-5 top-5 text-[13px] sm:text-[16px]">
+        #cHam
+      </span>
       <PixelSkull
         grid={100}
-        dissolve={leaving}
-        onDissolved={onStart}
+        dissolve={leaving !== null}
+        onDissolved={() => leaving && onStart(leaving)}
         className="h-[180px] w-[180px] sm:h-[230px] sm:w-[230px]"
       />
       <span className="font-pixel mt-10 block text-center text-[13px] leading-[2.1] sm:text-[16px]">
@@ -366,16 +371,37 @@ function StartScreen({ onStart }: { onStart: () => void }) {
         <br />
         MUSIC PLAYER
       </span>
-      <span className="font-pixel mt-14 block text-[18px] sm:text-[24px]">
+      <button
+        type="button"
+        onClick={() => setLeaving("cham")}
+        disabled={!chamReady}
+        aria-label={
+          chamReady
+            ? "Play cHam: the new Charles Hamilton drop, front to back"
+            : "cHam drops Christmas Day 9am Eastern"
+        }
+        className="nes-btn is-pink font-pixel mt-12 px-8 py-4 text-[16px] disabled:opacity-60 sm:text-[20px]"
+      >
+        {chamReady ? "▶ PLAY cHam" : "cHam · DEC 25 · 9AM EST"}
+      </button>
+      <button
+        type="button"
+        onClick={() => setLeaving("shuffle")}
+        aria-label="Press start: enter the endless Charles Hamilton music player"
+        className="font-pixel mt-8 block text-[18px] sm:text-[24px]"
+      >
         PRESS START
+      </button>
+      <span className="font-data mt-3 block text-[11px] uppercase tracking-[0.12em]">
+        Press start shuffles the whole catalog
       </span>
       <span
         className="font-pixel absolute bottom-5 left-0 right-0 text-center text-[9px]"
         style={{ color: "#FF69B4" }}
       >
-        {APP_VERSION}
+        {APP_VERSION} · #cHam
       </span>
-    </button>
+    </div>
   );
 }
 
@@ -918,10 +944,11 @@ export function App() {
   // edits show live); a row press on a finished list re-arms it.
   const [playlistWin, setPlaylistWin] = useState<{
     name: string;
-    source: "hearts" | "loved";
+    source: "hearts" | "loved" | "cham";
     tracks: number[];
   } | null>(null);
   const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [pendingCham, setPendingCham] = useState(false);
   const [playlistShuffled, setPlaylistShuffled] = useState(false);
 
   const syncSetUi = useCallback(() => {
@@ -1950,10 +1977,18 @@ export function App() {
   // player home the tap is also the playback gesture, so it runs the
   // engine start; on a song page it only dismisses, leaving that page's
   // own play flow untouched.
-  const pressStart = useCallback(() => {
-    setBooted(true);
-    if (view === "player") startPlayback();
-  }, [view, startPlayback]);
+  const pressStart = useCallback(
+    (mode: "shuffle" | "cham") => {
+      setBooted(true);
+      if (view !== "player") return;
+      if (mode === "cham" && chamIndices().length > 0) {
+        setPendingCham(true);
+      } else {
+        startPlayback();
+      }
+    },
+    [view, startPlayback],
+  );
 
   // Jump to a row of the running playlist: the list keeps its order,
   // the playhead moves. The outgoing play settles the way NEXT
@@ -2088,7 +2123,7 @@ export function App() {
   const openPlaylist = useCallback(
     (
       name: string,
-      source: "hearts" | "loved",
+      source: "hearts" | "loved" | "cham",
       indices: number[],
       startPos = 0,
     ) => {
@@ -2110,7 +2145,7 @@ export function App() {
   const openPlaylistEntries = useCallback(
     (
       name: string,
-      source: "hearts" | "loved",
+      source: "hearts" | "loved" | "cham",
       entries: { title: string; project: string }[],
     ) => {
       const indices: number[] = [];
@@ -2124,6 +2159,14 @@ export function App() {
     },
     [openPlaylist],
   );
+
+  // The cHam launch press: armed on the start screen, fired once
+  // the playlist machine exists. Plays the whole drop front to back.
+  useEffect(() => {
+    if (!pendingCham) return;
+    setPendingCham(false);
+    openPlaylist("#cHam", "cham", chamIndices());
+  }, [pendingCham, openPlaylist]);
 
   const playHeartsPlaylist = useCallback(
     (favorites: RoadData["favorites"]) => {
@@ -2937,7 +2980,9 @@ export function App() {
     >
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
 
-      {!booted && <StartScreen onStart={pressStart} />}
+      {!booted && (
+        <StartScreen onStart={pressStart} chamReady={chamIndices().length > 0} />
+      )}
 
       {/* Masthead — an NES container title bar: the site's own frame */}
       <header className="px-4 pt-4">
@@ -3003,6 +3048,22 @@ export function App() {
           aria-label="Player"
           className={view === "player" ? "" : "hidden"}
         >
+          {/* cHam launch: the new drop as a playlist, beside the
+              shuffle. Arms itself when the catalog carries cHam. */}
+          <div className="px-4 pt-4">
+            <button
+              type="button"
+              disabled={chamIndices().length === 0}
+              onClick={() => openPlaylist("#cHam", "cham", chamIndices())}
+              aria-label="Play cHam, the new Charles Hamilton drop"
+              className="nes-btn is-pink font-pixel w-full px-6 py-4 text-[14px] disabled:opacity-60 sm:text-[16px]"
+            >
+              {chamIndices().length > 0
+                ? "▶ PLAY cHam — THE NEW DROP, FRONT TO BACK"
+                : "cHam · CHRISTMAS DAY · 9AM EST"}
+            </button>
+          </div>
+
           {/* THE TAPE */}
           <div className="relative mt-4 overflow-hidden border-y-4 border-[var(--border)]">
             <canvas
@@ -3594,7 +3655,7 @@ function PlaylistWindow({
   onNext,
 }: {
   name: string;
-  source: "hearts" | "loved";
+  source: "hearts" | "loved" | "cham";
   tracks: number[];
   pos: number;
   nowIdx: number;
@@ -3622,7 +3683,9 @@ function PlaylistWindow({
           <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
             {source === "hearts"
               ? "Every song you hearted, in order. Tap a row to jump."
-              : "The top 25 by hearts, in rank order. Tap a row to jump."}
+              : source === "cham"
+                ? "#cHam — the new drop, front to back. Tap a row to jump."
+                : "The top 25 by hearts, in rank order. Tap a row to jump."}
           </p>
         </div>
       </div>
