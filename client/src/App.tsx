@@ -5251,7 +5251,26 @@ function Folders({
 // ---------------------------------------------------------------------------
 
 const SEARCH_RESULT_CAP = 60;
-const SEARCH_SET_CAP = 8;
+const SEARCH_SET_CAP = 13;
+
+// The Talented Mr. Hamilton is Charles's Bandcamp artist name, not a
+// project title, so a search for it names these 13 Bandcamp releases
+// (ingested 2026-12-25 after Drew flagged them missing).
+const TALENTED_PROJECTS = new Set([
+  "Right Back Atcha! EP",
+  "Nice Going, Shaggy!",
+  "Mom's Mac-n-Cheese",
+  "Computer Voodoo",
+  "Coffee Before Bed",
+  "The Sonic Algorithm",
+  "PreIntervention",
+  "The Legend of Hamilton",
+  "Assorted Flavors promo tape",
+  "A Dragon's Tail",
+  "Affirmative Action",
+  "Cold Out My Eye",
+  "Caught",
+]);
 
 function CatalogSearch({
   identity,
@@ -5281,6 +5300,10 @@ function CatalogSearch({
       if (!chamLive() && isChamProject(t.project)) continue;
       const title = t.title.toLowerCase();
       const project = t.project.toLowerCase();
+      if (terms.includes("talented") && TALENTED_PROJECTS.has(t.project)) {
+        projectHits.push(t);
+        continue;
+      }
       if (!terms.every((term) => title.includes(term) || project.includes(term)))
         continue;
       if (terms.every((term) => title.includes(term))) titleHits.push(t);
@@ -5308,7 +5331,10 @@ function CatalogSearch({
       if (seen.has(t.project)) continue;
       seen.add(t.project);
       const name = t.project.toLowerCase();
-      if (terms.every((term) => name.includes(term))) {
+      if (
+        (terms.includes("talented") && TALENTED_PROJECTS.has(t.project)) ||
+        terms.every((term) => name.includes(term))
+      ) {
         found.push({ project: t.project, count: counts.get(t.project) ?? 0 });
       }
     }
