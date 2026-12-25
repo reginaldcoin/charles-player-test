@@ -2124,6 +2124,13 @@ export function App() {
     if (currentRef.current < 0) {
       loadTrack(pickNext(), true);
     } else {
+      // A restored track may have waited behind the start screen:
+      // anchor the sampler at the press so the wait is never
+      // credited as listening, then play from the saved position.
+      lastTimeRef.current = audio.currentTime;
+      sampleAtRef.current = Date.now();
+      lastProgressRef.current = audio.currentTime;
+      lastProgressAtRef.current = Date.now();
       void audio.play().catch(() => undefined);
     }
   }, [ensureAudio, loadTrack, pickNext, requestWakeLock]);
@@ -2356,8 +2363,17 @@ export function App() {
   useEffect(() => {
     if (!pendingCham) return;
     setPendingCham(false);
-    openPlaylist("#cHam", "cham", chamIndices());
-  }, [pendingCham, openPlaylist]);
+    const indices = chamIndices();
+    // A restored cHam track is already cued at its saved seat and
+    // position behind the start screen: openPlaylist arms the queue
+    // there without restarting, and this press is the play gesture
+    // that resumes it. A restored non-cHam track falls through to
+    // openPlaylist's ordinary settle-and-play-from-the-top path.
+    const resumingCham =
+      currentRef.current >= 0 && indices.includes(currentRef.current);
+    openPlaylist("#cHam", "cham", indices);
+    if (resumingCham) startPlayback();
+  }, [pendingCham, openPlaylist, startPlayback]);
 
   const playHeartsPlaylist = useCallback(
     (favorites: RoadData["favorites"]) => {
@@ -2949,10 +2965,11 @@ export function App() {
   // clock should pay for), and the unreported bank rides back into
   // listenedRef, where the play's one eventual report claims it —
   // exactly once, alongside whatever he hears after the return.
-  // If he had left it playing, the page tries to hand the sound
-  // straight back; autoplay policy may refuse without a gesture, and
-  // then it simply rests, cued, on his song. If HE had paused it, no
-  // attempt is made at all: a user pause is sacred across a death too.
+  // A refresh still boots to the start screen (2026-12-25, his
+  // correction of the V4.0.2 bypass): the restored song rests cued
+  // behind PRESS START / PLAY #cHam, silent, and either press
+  // resumes it at the saved position with its queue armed. Nothing
+  // autoplays and nothing skips the main page.
   useEffect(() => {
     if (restoreTriedRef.current) return;
     restoreTriedRef.current = true;
@@ -2983,11 +3000,11 @@ export function App() {
     const { idx, save } = verdict;
     const tr = CATALOG[idx];
     if (!tr) return;
-    // A restored play bypasses the start screen (2026-12-25): the
-    // save used to cue the track behind PRESS START / PLAY #cHam,
-    // and pressing the pink button restarted the drop from track
-    // one. Resume means the player, at his position, queue armed.
-    setBooted(true);
+    // Cue behind the start screen, never past it (2026-12-25):
+    // booted stays false so a refresh lands on the main page, and
+    // the queue arms here so PRESS START resumes this track in
+    // place and PLAY #cHam resumes it at its playlist seat instead
+    // of restarting the drop from track one.
     if (save.queue) {
       const tracks: number[] = [];
       for (const [title, project] of save.queue.tracks) {
@@ -3056,10 +3073,9 @@ export function App() {
     };
     audio.addEventListener("loadedmetadata", seek);
     audio.src = tr.src;
-    setStarted(true);
-    if (save.wasPlaying) {
-      void audio.play().catch(() => undefined);
-    }
+    // Not started, not playing: the start screen owns the first
+    // gesture. pressStart's engine start flips started and plays
+    // this cued track from save.pos.
     preloadIdxRef.current = -1;
     preloadNext();
     // eslint-disable-next-line react-hooks/exhaustive-deps
