@@ -1,7 +1,7 @@
 // Project cover art: covers pushed to R2 as <Project>/cover.jpg
-// beside the songs. 392 of 442 projects have art (63 from the
+// beside the songs. 435 of 442 projects have art (63 from the
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
-// 2026-12-24, minus 10 duplicate folders reconciled the same day); the other 50 fall back to the logo. Seven project
+// 2026-12-24, minus 10 duplicate folders reconciled the same day); the other 7 fall back to the logo (Prodigal[.] plus 6 cHam projects). Seven project
 // names carry an ellipsis the Cloudflare API firewall rejects in a
 // key, so those covers live under covers/<slug>.jpg instead.
 
@@ -408,6 +408,50 @@ const PROJECTS_WITH_ART = new Set<string>([
   "Psy Cool",
   "Speaking of Witch.._",
   "The Reign of Dr. Robotnik",
+  // 43 custom covers (remix v3), approved by Drew, 2026-12-25
+  "And Starring Charles Hamilton As... Himself!",
+  "Aqua Hunger",
+  "AtariBlogs",
+  "BCAT Rap",
+  "BeforeAtari",
+  "Bitch_",
+  "Bred + CH",
+  "Brown Letterman",
+  "CH+H2 Go To Hollywood",
+  "Charles Hamilton's the Life",
+  "Charles The Hamilton",
+  "Coyote August Rush (ruffs)",
+  "Crooked Policies",
+  "Defendant",
+  "Dillaween",
+  "Don't",
+  "Doom Disco",
+  "Ear Relevance",
+  "Format Force",
+  "Gone Forever vol. 2",
+  "GothButterSoul",
+  "Harro The Bigboi",
+  "Immortal Mice",
+  "It's HamilTime (Chris Nicholoson's Shining)",
+  "Loser Radio_ The Mixtape",
+  "Maine Crib Jointz",
+  "More Imaginary Friends",
+  "More Imaginary Friends, remastured",
+  "More Magick",
+  "One Days",
+  "PlaypenSounds",
+  "Please Listen To My Memo 4: Look, Nigga...",
+  "Subdued",
+  "The 9th Wonder",
+  "The Defiant Ones Season 3 mixtape",
+  "The Warmth Of Spring",
+  "This Perfect 2-Song Album",
+  "Tis the Season",
+  "Two: Symphony of the Damned",
+  "Vendetta",
+  "Villainous Hand Signals",
+  "Wellness Plan",
+  "When Life Became A Bitch",
 ]);
 
 const ART_KEY_OVERRIDES: Record<string, string> = {
@@ -419,6 +463,8 @@ const ART_KEY_OVERRIDES: Record<string, string> = {
   "From The Desktop Of...": "covers/from-the-desktop-of.jpg",
   "Here We Go Again...": "covers/here-we-go-again.jpg",
   "Speaking of Witch.._": "covers/speaking-of-witch.jpg",
+  "And Starring Charles Hamilton As... Himself!": "covers/and-starring-charles-hamilton-as-himself.jpg",
+  "Please Listen To My Memo 4: Look, Nigga...": "covers/please-listen-to-my-memo-4-look-nigga.jpg",
 };
 
 export function projectArtUrl(project: string): string | null {
