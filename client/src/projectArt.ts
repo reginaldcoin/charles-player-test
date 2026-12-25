@@ -3,7 +3,9 @@
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
 // 2026-12-24, minus 10 duplicate folders reconciled the same day,
 // plus 43 custom covers, 6 cHam covers, and Prodigal[.] wearing
-// Lupe Fiasco's The Cool cover, all 2026-12-25). Seven project
+// Lupe Fiasco's The Cool cover, all 2026-12-25; Freudian Slip and
+// PlaylistMusic [tape] placeholders replaced with made covers the
+// same day after a full placeholder census found only those two). Seven project
 // names carry an ellipsis the Cloudflare API firewall rejects in a
 // key, so those covers live under covers/<slug>.jpg instead.
 
