@@ -78,7 +78,9 @@ function colorFor(palette: Palette, v: number): string {
  * null when the current track has no fingerprint yet. Supplied by the
  * player, sampled from the precomputed data at the playback position.
  */
-export type TapeColumnProvider = () => ArrayLike<number> | null;
+export type TapeColumnProvider = (
+  secondsAgo: number,
+) => ArrayLike<number> | null;
 
 /**
  * One retained column, kept exactly as the painter computed it
@@ -100,6 +102,13 @@ export class TapeRenderer {
   private playing = false;
   private reducedMotion = false;
   private history: RetainedColumn[] = [];
+  // True while the screenful is the seeded tapestry, not yet real
+  // signal: the first fingerprint to land backfills the full width
+  // from the track's own past seconds, so the tape never sits
+  // half-blank waiting to fill (2026-12-24 screenshot: pink left,
+  // white/gray blank right).
+  private seeded = true;
+  private observer: ResizeObserver | null = null;
   // Double-width scroll (2026-12-24): the canvas element is 200% of
   // its panel and the bitmap holds two screenfuls. New columns paint
   // into the second screenful while a CSS transform slides the whole
@@ -119,12 +128,63 @@ export class TapeRenderer {
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.resize();
+    if (typeof ResizeObserver !== "undefined") {
+      this.observer = new ResizeObserver(() => this.resize());
+      this.observer.observe(canvas);
+    }
     if (this.reducedMotion) {
       this.drawPoster();
     } else {
       this.repaint();
       this.startLoop();
     }
+  }
+
+  /** One column of the seeded tapestry: the reduced-motion poster's
+      deterministic pattern, as retained bands. The tape opens full
+      width and alive-looking; real signal (or paused white drift)
+      scrolls over it. Never a half-blank field. */
+  private seedColumn(i: number, cols: number): RetainedColumn {
+    const t = cols <= 1 ? 0 : i / (cols - 1);
+    const colors: string[] = new Array<string>(BANDS);
+    for (let b = 0; b < BANDS; b++) {
+      const fb = b / BANDS;
+      const v =
+        0.55 *
+          Math.exp(-Math.pow((fb - 0.18 - 0.1 * Math.sin(t * 9.0)) * 3.4, 2)) *
+          (0.6 + 0.4 * Math.sin(t * 22.0 + fb * 5.0)) +
+        0.3 *
+          Math.exp(-Math.pow((fb - 0.55) * 5.0, 2)) *
+          (0.5 + 0.5 * Math.sin(t * 47.0)) +
+        0.12 * Math.exp(-Math.pow((fb - 0.85) * 6.0, 2));
+      colors[b] = colorFor(PALETTE, Math.max(0, Math.min(1, v)));
+    }
+    return { bands: colors };
+  }
+
+  private signalColumn(column: ArrayLike<number>): RetainedColumn {
+    const colors: string[] = new Array<string>(BANDS);
+    for (let b = 0; b < BANDS; b++) {
+      const raw = (column[b] ?? 0) / 255;
+      colors[b] = colorFor(PALETTE, Math.pow(raw, 0.72));
+    }
+    return { bands: colors };
+  }
+
+  /** First real fingerprint: replace the seed with the track's own
+      last screenful of seconds, full width at once. */
+  private backfill() {
+    const cols = this.viewCols();
+    const history: RetainedColumn[] = [];
+    for (let i = 0; i < cols; i++) {
+      const ago = ((cols - 1 - i) * TICK_MS) / 1000;
+      const column = this.getColumn(ago);
+      if (!column) return; // no data yet; keep the seed, retry next tick
+      history.push(this.signalColumn(column));
+    }
+    this.history = history;
+    this.seeded = false;
+    this.repaint();
   }
 
   /** Columns in one visible screenful (the bitmap is two). */
@@ -159,6 +219,7 @@ export class TapeRenderer {
     const g = this.g;
     if (!canvas || !g) return;
     const rect = canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return; // hidden; RO refires
     // DPR 1 (2026-12-24 freeze fix): the tape is pixel art by design;
     // rendering it at 1.5x only multiplied GPU work on phones.
     const w = Math.max(2, Math.round(rect.width));
@@ -215,10 +276,13 @@ export class TapeRenderer {
       return;
     }
     const cols = this.viewCols();
-    // Pad with field on the left until a full screenful is retained,
-    // so the newest column always lands at the right edge.
+    // Pad with seeded tapestry on the left until a full screenful is
+    // retained, so the tape is always full width and the newest
+    // column lands at the right edge.
     while (this.history.length < cols) {
-      this.history.unshift({ fill: FIELD_COLOR });
+      this.history.unshift(
+        this.seedColumn(this.history.length, cols),
+      );
     }
     this.history = this.history.slice(-cols);
     g.fillStyle = FIELD_COLOR;
@@ -243,6 +307,8 @@ export class TapeRenderer {
   }
 
   destroy() {
+    this.observer?.disconnect();
+    this.observer = null;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     if (this.canvas) this.canvas.style.transform = "";
@@ -297,6 +363,7 @@ export class TapeRenderer {
     const g = this.g;
     if (!canvas || !g) return;
     const cols = this.viewCols();
+    if (this.seeded) this.backfill();
     if (this.writeCol >= cols * 2) {
       // Second screenful full: rebuild the first from retained data
       // and reset the slide. The visible frame is unchanged.
@@ -313,17 +380,8 @@ export class TapeRenderer {
       // the tapestry keeps drifting left under them. Alive, waiting.
       col = { fill: FIELD_COLOR };
     } else {
-      const column = this.getColumn();
-      if (!column) {
-        col = { fill: PALETTE.bg };
-      } else {
-        const colors: string[] = new Array<string>(BANDS);
-        for (let b = 0; b < BANDS; b++) {
-          const raw = (column[b] ?? 0) / 255;
-          colors[b] = colorFor(PALETTE, Math.pow(raw, 0.72));
-        }
-        col = { bands: colors };
-      }
+      const column = this.getColumn(0);
+      col = column ? this.signalColumn(column) : { fill: PALETTE.bg };
     }
     this.drawColumn(col, x);
     this.retain(col);

@@ -2990,7 +2990,7 @@ export function App() {
     // the element's own position. No fingerprint yet (first-ever play,
     // still computing): null, and the tape draws its dark ground
     // columns until the data lands — playback is never held for it.
-    tape.attach(canvas, () => {
+    tape.attach(canvas, (secondsAgo) => {
       const audio = audioRef.current;
       const idx = currentRef.current;
       if (!audio || idx < 0) return null;
@@ -3001,7 +3001,13 @@ export function App() {
         ensureFingerprint(tr.src);
         return null;
       }
-      sampleFingerprint(fp, audio.currentTime, tapeColumnRef.current);
+      // Backfill asks for past seconds; wrap into the track so the
+      // seeded tape is replaced by a full width of real signal.
+      let pos = audio.currentTime - secondsAgo;
+      if (pos < 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+        pos = ((pos % audio.duration) + audio.duration) % audio.duration;
+      }
+      sampleFingerprint(fp, Math.max(0, pos), tapeColumnRef.current);
       return tapeColumnRef.current;
     });
     tapeRef.current = tape;
