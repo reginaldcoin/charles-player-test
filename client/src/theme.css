@@ -244,3 +244,71 @@ body {
     font-size: 13px;
   }
 }
+
+/* THE TAPE, CSS ONLY (2026-12-24 freeze fix): the canvas waterfall
+   froze phones three times in one night despite ring buffers and
+   transform scrolls, so the canvas is gone. A static pink tapestry
+   (layered repeating gradients, pixel columns over a magenta field)
+   drifts left on a compositor transform: no JS, no rAF, no bitmap
+   for Chrome to corrupt on wake. Paused, a white veil breathes over
+   it: alive while paused, that is the tension, at zero per-frame
+   cost beyond the compositor. */
+.tape-css {
+  position: relative;
+  overflow: hidden;
+  background: #2a061c;
+}
+.tape-css-drift {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% + 264px);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.16) 0 3px,
+      rgba(255, 105, 180, 0.5) 3px 9px,
+      rgba(74, 10, 44, 0.55) 9px 15px,
+      rgba(186, 30, 110, 0.45) 15px 24px,
+      rgba(0, 0, 0, 0.35) 24px 33px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.22) 0 4px,
+      rgba(255, 255, 255, 0.05) 4px 8px
+    ),
+    linear-gradient(
+      180deg,
+      #0a0006 0%,
+      #3d0a2c 30%,
+      #ba1e6e 64%,
+      #ff69b4 88%,
+      #ffd3e8 100%
+    );
+  animation: tape-drift 26s linear infinite;
+}
+@keyframes tape-drift {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-264px, 0, 0); }
+}
+.tape-css-veil {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+}
+.tape-css.is-paused .tape-css-veil {
+  animation: tape-breathe 3.6s ease-in-out infinite alternate;
+}
+@keyframes tape-breathe {
+  from { opacity: 0.04; }
+  to { opacity: 0.2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tape-css-drift,
+  .tape-css.is-paused .tape-css-veil {
+    animation: none;
+  }
+}

@@ -40,12 +40,6 @@ import {
   recTickGap,
   type FlightSnap,
 } from "./recorder";
-import { TapeRenderer } from "./tape";
-import {
-  ensureFingerprint,
-  getFingerprint,
-  sampleFingerprint,
-} from "./fingerprint";
 import { PixelSkull } from "./PixelSkull";
 import { artworkFor } from "./mediaArtwork";
 import { projectArtUrl } from "./projectArt";
@@ -924,13 +918,9 @@ export function App() {
 
   // --- Player state ---------------------------------------------------------
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  // Scratch column the tape samples each tick from the current track's
-  // precomputed fingerprint (see ./fingerprint). There is deliberately
-  // no Web Audio graph anywhere in this player: the element's sound
-  // goes straight to the device, and the tape reads data, not signal.
-  const tapeColumnRef = useRef<Float32Array>(new Float32Array(56));
-  const tapeRef = useRef<TapeRenderer | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // No Web Audio graph anywhere in this player: the element's sound
+  // goes straight to the device. The tape is pure CSS (2026-12-24:
+  // the canvas waterfall kept freezing phones; stability wins).
   const bagRef = useRef<number[]>([]);
   // Session play history, in play order: PREVIOUS pops the last entry.
   // navBackRef marks a loadTrack call that IS a step back, so stepping
@@ -1579,9 +1569,6 @@ export function App() {
       if (audio && currentRef.current >= 0 && bufferedAhead() < 15) {
         return; // Cushion first; the clock interval retries.
       }
-      // Warm the next track's tape fingerprint alongside its audio, so
-      // the handoff paints from its first second too.
-      ensureFingerprint(tr.src);
       if (blobFetchIdxRef.current === idx) return;
       blobFetchIdxRef.current = idx;
       const controller = new AbortController();
@@ -1670,10 +1657,7 @@ export function App() {
       errRetryRef.current = null;
       setNowIdx(idx);
       setTrackClock({ elapsed: 0, duration: tr.durationSec ?? 0 });
-      tapeRef.current?.markChange();
       updateMediaSession(idx);
-      // The tape's data rides along lazily; playback never waits on it.
-      ensureFingerprint(tr.src);
       // The seam: if the prefetch holds this track's bytes, the main
       // element starts from memory and the boundary has no network
       // silence in it at all. Otherwise it loads the way it always
@@ -2099,7 +2083,6 @@ export function App() {
     lastTimeRef.current = 0;
     sampleAtRef.current = Date.now();
     audio.currentTime = 0;
-    tapeRef.current?.markChange();
     persistResume(true);
     await audio.play().catch(() => undefined);
   }, [reportPlay, persistResume]);
@@ -2954,11 +2937,7 @@ export function App() {
       elapsed: save.pos,
       duration: save.dur || tr.durationSec || 0,
     });
-    tapeRef.current?.markChange();
     updateMediaSession(idx);
-    // The restored track's tape data rides the same lazy path as any
-    // load; playback never waits on it.
-    ensureFingerprint(tr.src);
     const seek = () => {
       try {
         audio.currentTime = save.pos;
@@ -2980,71 +2959,6 @@ export function App() {
     preloadNext();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // --- Tape lifecycle -----------------------------------------------------------
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const tape = new TapeRenderer();
-    // The tape samples the current track's precomputed fingerprint at
-    // the element's own position. No fingerprint yet (first-ever play,
-    // still computing): null, and the tape draws its dark ground
-    // columns until the data lands — playback is never held for it.
-    tape.attach(canvas, (secondsAgo) => {
-      const audio = audioRef.current;
-      const idx = currentRef.current;
-      if (!audio || idx < 0) return null;
-      const tr = CATALOG[idx];
-      if (!tr) return null;
-      const fp = getFingerprint(tr.src);
-      if (!fp) {
-        ensureFingerprint(tr.src);
-        return null;
-      }
-      // Backfill asks for past seconds; wrap into the track so the
-      // seeded tape is replaced by a full width of real signal.
-      let pos = audio.currentTime - secondsAgo;
-      if (pos < 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-        pos = ((pos % audio.duration) + audio.duration) % audio.duration;
-      }
-      sampleFingerprint(fp, Math.max(0, pos), tapeColumnRef.current);
-      return tapeColumnRef.current;
-    });
-    tapeRef.current = tape;
-    const onResize = () => tape.resize();
-    window.addEventListener("resize", onResize);
-    // Wake repair (2026-11-15): Chrome can damage the canvas bitmap
-    // while the device sleeps, and the incremental tape alone heals
-    // that only by scrolling it off. On return, rebuild it: resize()
-    // restores the geometry, repaint() redraws the tapestry from the
-    // retained columns. These ears live with the tape's own lifecycle;
-    // the WakeLock, hide-flush, reconcile, and recorder listeners
-    // elsewhere are untouched.
-    const onTapeWake = () => {
-      tape.resize();
-      tape.repaint();
-    };
-    const onTapeVis = () => {
-      if (document.visibilityState === "visible") onTapeWake();
-    };
-    document.addEventListener("visibilitychange", onTapeVis);
-    window.addEventListener("pageshow", onTapeWake);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      document.removeEventListener("visibilitychange", onTapeVis);
-      window.removeEventListener("pageshow", onTapeWake);
-      tape.destroy();
-      tapeRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // The tape runs white till play: mirror the audio element's own
-  // play/pause state (the same isPlaying the ON AIR indicator reads,
-  // set from the element's play/pause events in ensureAudio).
-  useEffect(() => {
-    tapeRef.current?.setPlaying(isPlaying);
-  }, [isPlaying]);
 
   // --- Song page intents ---------------------------------------------------------
   // PLAY on a song page starts the song at once, down the same engine
@@ -3223,11 +3137,13 @@ export function App() {
 
           {/* THE TAPE */}
           <div className="relative mt-4 overflow-hidden border-y-4 border-[var(--border)]">
-            <canvas
-              ref={canvasRef}
-              aria-label="The Tape: a living spectrogram tapestry of the music as it plays"
-              className="block h-[34vh] w-[200%] max-w-none will-change-transform"
-            />
+            <div
+              aria-label="The Tape: a pink tapestry that drifts while the music plays, and keeps breathing while paused"
+              className={`tape-css block h-[34vh] ${isPlaying ? "is-playing" : "is-paused"}`}
+            >
+              <div className="tape-css-drift" />
+              <div className="tape-css-veil" />
+            </div>
             {/* Session/score overlay: bounded on BOTH sides and clipped
                 to the panel, so at phone width the text wraps and the
                 score numerals shrink inside the box instead of crowding
