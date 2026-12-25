@@ -1102,7 +1102,38 @@ export const Actions = {
       // already cut to near zero still banked the finish, the streak,
       // the first-listen bonus and depth. Credited is what survived
       // the wall clock; only that can finish a track.
-      const finished = credited >= 0.9 * args.durationSec ? 1 : 0;
+      let finished = credited >= 0.9 * args.durationSec ? 1 : 0;
+      if (finished === 0 && args.naturalEnd) {
+        // Split-play finish (2026-12-25, cHam board report): a play
+        // flushed in pieces — hide/pagehide report, then the resumed
+        // tail to the natural end — never reaches 90% in one piece,
+        // so no finish landed though the whole track was heard. On a
+        // natural end, judge the pieces together: unfinished credited
+        // seconds for this track in the last 24h (the resume window),
+        // stopping at any earlier finished play of it.
+        const priorPieces = await db
+          .select({
+            creditedSec: schema.plays.creditedSec,
+            finished: schema.plays.finished,
+          })
+          .from(schema.plays)
+          .where(
+            and(
+              eq(schema.plays.listenerId, listener.id),
+              eq(schema.plays.trackTitle, args.trackTitle),
+              eq(schema.plays.project, args.project),
+              gte(schema.plays.playedAt, new Date(now - 24 * 60 * 60 * 1000)),
+            ),
+          )
+          .orderBy(desc(schema.plays.playedAt), desc(schema.plays.id))
+          .limit(20);
+        let piecesSec = credited;
+        for (const p of priorPieces) {
+          if (p.finished === 1) break;
+          piecesSec += Math.min(p.creditedSec, args.durationSec);
+        }
+        if (piecesSec >= 0.9 * args.durationSec) finished = 1;
+      }
       const dayKey = DAY_KEY_RE.test(args.dayKey)
         ? args.dayKey
         : keyFromMs(now);
@@ -1571,6 +1602,9 @@ export const Actions = {
           project: schema.plays.project,
           points: schema.plays.points,
           finished: schema.plays.finished,
+          creditedSec: schema.plays.creditedSec,
+          durationSec: schema.plays.durationSec,
+          naturalEnd: schema.plays.naturalEnd,
           playedAt: schema.plays.playedAt,
           id: schema.plays.id,
         })
@@ -1585,6 +1619,8 @@ export const Actions = {
         .orderBy(asc(schema.plays.playedAt), asc(schema.plays.id));
       type ChamState = {
         seen: Set<string>;
+        // Split pieces per track, for the cumulative finish repair.
+        pieces: Map<string, { credited: number; duration: number }>;
         points: number;
         finishes: number;
         reachedMs: number;
@@ -1596,6 +1632,7 @@ export const Actions = {
         if (!s) {
           s = {
             seen: new Set(),
+            pieces: new Map(),
             points: 0,
             finishes: 0,
             reachedMs: 0,
@@ -1607,14 +1644,26 @@ export const Actions = {
           s.points = round2(s.points + r.points);
           s.reachedMs = r.playedAt.getTime();
         }
-        if (r.finished === 1) {
+        const key = r.project + "\u001f" + r.trackTitle;
+        const piece = s.pieces.get(key) ?? { credited: 0, duration: 0 };
+        piece.credited += Math.min(r.creditedSec, r.durationSec);
+        piece.duration = Math.max(piece.duration, r.durationSec);
+        s.pieces.set(key, piece);
+        // A finish is the flag, or split pieces that together heard
+        // >= 90% and reached the natural end (hide/pagehide flush +
+        // resumed tail \u2014 the 2026-12-25 zero-finishes report).
+        // Rows logged before the logPlay repair carry no flag, so
+        // the board repairs them on read.
+        const trackFinished =
+          r.finished === 1 ||
+          (r.naturalEnd === 1 &&
+            piece.duration > 0 &&
+            piece.credited >= 0.9 * piece.duration);
+        if (trackFinished && !s.seen.has(key)) {
           s.finishes += 1;
-          const key = r.project + "\u001f" + r.trackTitle;
-          if (!s.seen.has(key)) {
-            s.seen.add(key);
-            if (s.seen.size >= CHAM_TOTAL && s.completeAtMs === 0) {
-              s.completeAtMs = r.playedAt.getTime();
-            }
+          s.seen.add(key);
+          if (s.seen.size >= CHAM_TOTAL && s.completeAtMs === 0) {
+            s.completeAtMs = r.playedAt.getTime();
           }
         }
       }

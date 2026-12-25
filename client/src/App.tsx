@@ -1336,6 +1336,7 @@ export function App() {
           window.setTimeout(() => setLastAward(null), 5000);
         }
         void queryClient.invalidateQueries({ queryKey: ["board"] });
+        void queryClient.invalidateQueries({ queryKey: ["cham-board"] });
         void queryClient.invalidateQueries({ queryKey: ["road"] });
         void queryClient.invalidateQueries({ queryKey: ["trackboard"] });
       } else {
@@ -1381,8 +1382,24 @@ export function App() {
       unreported: Math.max(0, listenedRef.current),
       wasPlaying: isPlayingRef.current,
       savedAt: Date.now(),
+      // The queue rides along (2026-12-25): resuming only the track
+      // dropped the playlist seat, so the next track end fell into
+      // shuffle instead of walking the list he was in.
+      ...(setRef.current
+        ? {
+            queue: {
+              name: setRef.current.project,
+              kind: setRef.current.kind ?? ("set" as const),
+              tracks: setRef.current.tracks.flatMap((i) => {
+                const t = CATALOG[i];
+                return t ? [[t.title, t.project] as [string, string]] : [];
+              }),
+              pos: setRef.current.pos,
+            },
+          }
+        : {}),
     };
-    const key = `${idx}|${Math.floor(save.pos)}|${Math.round(save.unreported)}|${save.wasPlaying}`;
+    const key = `${idx}|${Math.floor(save.pos)}|${Math.round(save.unreported)}|${save.wasPlaying}|${save.queue?.name ?? ""}|${save.queue?.pos ?? -1}`;
     if (!force && key === lastSaveRef.current.key) return;
     lastSaveRef.current = { key, at: save.savedAt };
     try {
@@ -2266,7 +2283,17 @@ export function App() {
       indices: number[],
       startPos = 0,
     ) => {
-      const list = startPlaylist(name, indices, startPos);
+      // Already listening to a track in this list (a resumed cHam
+      // track pressing PLAY #cHam, 2026-12-25): arm the queue at
+      // that seat and open the window — never report the in-flight
+      // play and restart the list from the top.
+      const curPos =
+        currentRef.current >= 0 ? indices.indexOf(currentRef.current) : -1;
+      const list = startPlaylist(
+        name,
+        indices,
+        curPos >= 0 ? curPos : startPos,
+      );
       if (!list) return;
       const first = list.tracks[list.pos];
       if (first === undefined) return;
@@ -2274,7 +2301,7 @@ export function App() {
       setPlaylistOpen(true);
       setPlaylistShuffled(false);
       setView("player");
-      void playCatalogIndex(first);
+      if (curPos < 0) void playCatalogIndex(first);
       setRef.current = list;
       syncSetUi();
     },
@@ -2956,6 +2983,47 @@ export function App() {
     const { idx, save } = verdict;
     const tr = CATALOG[idx];
     if (!tr) return;
+    // A restored play bypasses the start screen (2026-12-25): the
+    // save used to cue the track behind PRESS START / PLAY #cHam,
+    // and pressing the pink button restarted the drop from track
+    // one. Resume means the player, at his position, queue armed.
+    setBooted(true);
+    if (save.queue) {
+      const tracks: number[] = [];
+      for (const [title, project] of save.queue.tracks) {
+        const i = CATALOG.findIndex(
+          (t) => t.title === title && t.project === canonicalProject(project),
+        );
+        if (i >= 0) tracks.push(i);
+      }
+      const pos = tracks.indexOf(idx);
+      if (tracks.length > 0 && pos >= 0) {
+        setRef.current = {
+          project: save.queue.name,
+          tracks,
+          pos,
+          kind: save.queue.kind,
+        };
+        syncSetUi();
+        if (save.queue.kind === "playlist") {
+          setPlaylistWin({
+            name: save.queue.name,
+            source: save.queue.name === "#cHam" ? "cham" : "project",
+            tracks: [...tracks],
+          });
+        }
+      }
+    } else if (isChamProject(tr.project)) {
+      // Saves from before queues rode along: a cHam track re-arms
+      // the cHam playlist at its seat.
+      const tracks = chamIndices();
+      const pos = tracks.indexOf(idx);
+      if (pos >= 0) {
+        setRef.current = { project: "#cHam", tracks, pos, kind: "playlist" };
+        syncSetUi();
+        setPlaylistWin({ name: "#cHam", source: "cham", tracks: [...tracks] });
+      }
+    }
     const audio = ensureAudio();
     currentRef.current = idx;
     listenedRef.current = save.unreported;
@@ -2974,7 +3042,10 @@ export function App() {
     updateMediaSession(idx);
     const seek = () => {
       try {
-        audio.currentTime = save.pos;
+        audio.currentTime =
+          isFinite(audio.duration) && audio.duration > 1
+            ? Math.min(save.pos, audio.duration - 0.5)
+            : save.pos;
       } catch {
         // Not seekable yet: the baselines already sit at the saved
         // position, so the sampler simply starts counting from

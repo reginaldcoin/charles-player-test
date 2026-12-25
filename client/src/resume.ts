@@ -44,6 +44,15 @@ export interface ResumeSave {
   wasPlaying: boolean;
   /** Wall-clock ms when the save was written. */
   savedAt: number;
+  /** Running queue (set/playlist) at save time, by title+project so a
+   *  catalog regeneration cannot resurrect wrong indices. Optional:
+   *  saves written before queues rode along simply lack it. */
+  queue?: {
+    name: string;
+    kind: "set" | "playlist";
+    tracks: [string, string][];
+    pos: number;
+  };
 }
 
 export const RESUME_KEY = "chp.resume.v1";
@@ -77,6 +86,29 @@ function parseResumeSave(raw: string): ResumeSave | null {
     ) {
       return null;
     }
+    const q = p.queue;
+    const queue =
+      q &&
+      typeof q.name === "string" &&
+      (q.kind === "set" || q.kind === "playlist") &&
+      Array.isArray(q.tracks) &&
+      q.tracks.length > 0 &&
+      q.tracks.length <= 600 &&
+      q.tracks.every(
+        (t) =>
+          Array.isArray(t) &&
+          typeof t[0] === "string" &&
+          typeof t[1] === "string",
+      ) &&
+      typeof q.pos === "number" &&
+      isFinite(q.pos)
+        ? {
+            name: q.name,
+            kind: q.kind,
+            tracks: q.tracks as [string, string][],
+            pos: Math.min(Math.max(0, Math.floor(q.pos)), q.tracks.length - 1),
+          }
+        : undefined;
     return {
       v: 1,
       title: p.title,
@@ -88,6 +120,7 @@ function parseResumeSave(raw: string): ResumeSave | null {
       unreported: p.unreported,
       wasPlaying: p.wasPlaying === true,
       savedAt: p.savedAt,
+      ...(queue ? { queue } : {}),
     };
   } catch {
     return null;
@@ -114,12 +147,13 @@ export function judgeResume(
   }
   const idx = resolveIdx(save);
   if (idx < 0) return { ok: false, reason: "gone" };
-  // Effectively finished: a finish is judged at >= 90% of the track.
-  // Resuming a corpse would re-hear its tail and risk a second claim
-  // on a play whose ending already belongs to the previous session.
-  if (save.dur > 0 && save.pos >= 0.9 * save.dur) {
-    return { ok: false, reason: "finished" };
-  }
+  // Near the end is still resumable (2026-12-25, cHam report): a save
+  // at >= 90% used to be discarded as finished business, so a reopen
+  // near a track's tail restarted instead of finishing it — and the
+  // split reports (hide/pagehide flush + resumed tail) never reached
+  // 90% in one piece, so no finish ever landed. Cue the tail; the
+  // natural end settles it, and the server judges the finish on the
+  // pieces' cumulative credited seconds.
   // Defensive clamp: no play can hold more unreported time than the
   // track holds, whatever a damaged save claims.
   if (save.dur > 0 && save.unreported > save.dur) {
