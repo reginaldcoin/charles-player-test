@@ -1,5 +1,5 @@
 // Project cover art: covers pushed to R2 as <Project>/cover.jpg
-// beside the songs. 386 of 430 projects have art (63 from the
+// beside the songs. 390 of 442 projects have art (63 from the
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
 // 2026-12-24, minus 10 duplicate folders reconciled the same day); the other 44 fall back to the logo. Seven project
 // names carry an ellipsis the Cloudflare API firewall rejects in a
@@ -401,6 +401,11 @@ const PROJECTS_WITH_ART = new Set<string>([
   "Winter Rush",
   "Winter Rush 2: The London Underground",
   "Zombie Apocalypse",
+  // cHam covers from embedded mp3 art, 2026-12-25
+  "Angel",
+  "Psy Cool",
+  "Speaking of Witch.._",
+  "The Reign of Dr. Robotnik",
 ]);
 
 const ART_KEY_OVERRIDES: Record<string, string> = {
@@ -411,6 +416,7 @@ const ART_KEY_OVERRIDES: Record<string, string> = {
   "From The Desk Of...": "covers/from-the-desk-of.jpg",
   "From The Desktop Of...": "covers/from-the-desktop-of.jpg",
   "Here We Go Again...": "covers/here-we-go-again.jpg",
+  "Speaking of Witch.._": "covers/speaking-of-witch.jpg",
 };
 
 export function projectArtUrl(project: string): string | null {
