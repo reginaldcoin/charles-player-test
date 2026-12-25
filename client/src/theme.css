@@ -250,9 +250,13 @@ body {
    transform scrolls, so the canvas is gone. A static pink tapestry
    (layered repeating gradients, pixel columns over a magenta field)
    drifts left on a compositor transform: no JS, no rAF, no bitmap
-   for Chrome to corrupt on wake. Paused, a white veil breathes over
-   it: alive while paused, that is the tension, at zero per-frame
-   cost beyond the compositor. */
+   for Chrome to corrupt on wake. Paused, white columns keep
+   entering from the right and streaming left over the tapestry,
+   a white entry glow pulses at the right edge, and a veil
+   breathes: alive while paused, that is the tension, at zero
+   per-frame cost beyond the compositor. (2026-12-24 late: the
+   veil alone read as nothing happening; the columns are the
+   paused state, the veil is only support.) */
 .tape-css {
   position: relative;
   overflow: hidden;
@@ -292,6 +296,67 @@ body {
   from { transform: translate3d(0, 0, 0); }
   to { transform: translate3d(-264px, 0, 0); }
 }
+/* White columns: the paused tape's heartbeat. A repeating column
+   pattern on an oversized layer sliding left on the compositor, so
+   fresh white columns constantly enter at the right edge. The
+   animation always runs (no jump on pause); only opacity toggles,
+   fading the columns in over the tapestry when paused and out
+   when playing. Period 88px, travel 264px = 3 periods, seamless. */
+.tape-css-columns {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% + 264px);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(42, 6, 28, 0.55) 0%,
+      transparent 35%,
+      transparent 80%,
+      rgba(255, 255, 255, 0.25) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.95) 0 7px,
+      rgba(255, 255, 255, 0.35) 7px 12px,
+      transparent 12px 44px,
+      rgba(255, 255, 255, 0.55) 44px 49px,
+      transparent 49px 88px
+    );
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  animation: tape-columns 7s linear infinite;
+  pointer-events: none;
+}
+.tape-css.is-paused .tape-css-columns {
+  opacity: 1;
+}
+@keyframes tape-columns {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-264px, 0, 0); }
+}
+/* Entry glow at the right edge while paused: sells the columns
+   arriving, pulsing so the eye catches the inflow. */
+.tape-css.is-paused::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 26%;
+  background: linear-gradient(
+    270deg,
+    rgba(255, 255, 255, 0.85),
+    rgba(255, 255, 255, 0)
+  );
+  animation: tape-entry 1.8s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+@keyframes tape-entry {
+  from { opacity: 0.25; }
+  to { opacity: 0.75; }
+}
 .tape-css-veil {
   position: absolute;
   inset: 0;
@@ -300,14 +365,16 @@ body {
   pointer-events: none;
 }
 .tape-css.is-paused .tape-css-veil {
-  animation: tape-breathe 3.6s ease-in-out infinite alternate;
+  animation: tape-breathe 2.4s ease-in-out infinite alternate;
 }
 @keyframes tape-breathe {
-  from { opacity: 0.04; }
-  to { opacity: 0.2; }
+  from { opacity: 0.06; }
+  to { opacity: 0.26; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tape-css-drift,
+  .tape-css-columns,
+  .tape-css.is-paused::after,
   .tape-css.is-paused .tape-css-veil {
     animation: none;
   }

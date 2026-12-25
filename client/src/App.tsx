@@ -3142,6 +3142,7 @@ export function App() {
               className={`tape-css block h-[34vh] ${isPlaying ? "is-playing" : "is-paused"}`}
             >
               <div className="tape-css-drift" />
+              <div className="tape-css-columns" />
               <div className="tape-css-veil" />
             </div>
             {/* Session/score overlay: bounded on BOTH sides and clipped
