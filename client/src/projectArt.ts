@@ -1,7 +1,9 @@
 // Project cover art: covers pushed to R2 as <Project>/cover.jpg
-// beside the songs. 435 of 442 projects have art (63 from the
+// beside the songs. 441 of 442 projects have art (63 from the
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
-// 2026-12-24, minus 10 duplicate folders reconciled the same day); the other 7 fall back to the logo (Prodigal[.] plus 6 cHam projects). Seven project
+// 2026-12-24, minus 10 duplicate folders reconciled the same day,
+// plus 43 custom covers and 6 cHam covers 2026-12-25); only
+// Prodigal[.] falls back to the logo. Seven project
 // names carry an ellipsis the Cloudflare API firewall rejects in a
 // key, so those covers live under covers/<slug>.jpg instead.
 
@@ -452,6 +454,12 @@ const PROJECTS_WITH_ART = new Set<string>([
   "Villainous Hand Signals",
   "Wellness Plan",
   "When Life Became A Bitch",
+  "cHam is iLL vol. 1",
+  "cHam is iLL vol. 2",
+  "cHam is iLL vol. 3",
+  "A Royal Crashout: The Mixtape",
+  "The Voodoo Vibe Lounge 3: #CDiddy Edition",
+  "cHam.fm",
 ]);
 
 const ART_KEY_OVERRIDES: Record<string, string> = {
