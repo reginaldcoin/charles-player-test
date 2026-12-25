@@ -44,7 +44,7 @@ import { PixelSkull } from "./PixelSkull";
 import { artworkFor } from "./mediaArtwork";
 import { projectArtUrl } from "./projectArt";
 import { APP_VERSION } from "./version";
-import { chamIndices } from "./cham";
+import { chamIndices, chamLive, isChamProject } from "./cham";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1435,7 +1435,9 @@ export function App() {
     if (CATALOG.length === 1) return 0;
     if (bagRef.current.length === 0) {
       const all = CATALOG.map((_, i) => i).filter(
-        (i) => i !== currentRef.current,
+        (i) =>
+          i !== currentRef.current &&
+          (chamLive() || !isChamProject(CATALOG[i]?.project ?? "")),
       );
       // Fisher-Yates bag: no repeat until the whole catalog has played.
       for (let i = all.length - 1; i > 0; i--) {
@@ -1464,7 +1466,9 @@ export function App() {
     if (CATALOG.length === 1) return 0;
     if (bagRef.current.length === 0) {
       const all = CATALOG.map((_, i) => i).filter(
-        (i) => i !== currentRef.current,
+        (i) =>
+          i !== currentRef.current &&
+          (chamLive() || !isChamProject(CATALOG[i]?.project ?? "")),
       );
       for (let i = all.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -2231,6 +2235,7 @@ export function App() {
   // one runs replaces it.
   const playSet = useCallback(
     (project: string) => {
+      if (!chamLive() && isChamProject(project)) return;
       const indices: number[] = [];
       CATALOG.forEach((t, i) => {
         if (t.project === project) indices.push(i);
@@ -4766,6 +4771,7 @@ function Folders({
   const folders = useMemo<FolderEntry[]>(() => {
     const byProject = new Map<string, FolderEntry>();
     CATALOG.forEach((t, i) => {
+      if (!chamLive() && isChamProject(t.project)) return;
       let e = byProject.get(t.project);
       if (!e) {
         e = {
@@ -5057,6 +5063,7 @@ function CatalogSearch({
     const titleHits: CatalogTrack[] = [];
     const projectHits: CatalogTrack[] = [];
     for (const t of CATALOG) {
+      if (!chamLive() && isChamProject(t.project)) continue;
       const title = t.title.toLowerCase();
       const project = t.project.toLowerCase();
       if (!terms.every((term) => title.includes(term) || project.includes(term)))

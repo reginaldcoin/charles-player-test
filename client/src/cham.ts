@@ -21,8 +21,14 @@ export const CHAM_PROJECTS = [
   "cHam.fm",
 ] as const;
 
-/** Catalog indices for the cHam playlist, project order preserved. */
+/** Drop moment: Dec 25, 2026, 9am EST (14:00 UTC). The button stays
+ * dead until then even if the catalog ships early. */
+export const CHAM_DROP_MS = Date.UTC(2026, 11, 25, 14, 0, 0);
+
+/** Catalog indices for the cHam playlist, project order preserved.
+ * Empty before the drop moment: time gate, not just catalog presence. */
 export function chamIndices(): number[] {
+  if (Date.now() < CHAM_DROP_MS) return [];
   const out: number[] = [];
   for (const project of CHAM_PROJECTS) {
     CATALOG.forEach((t, i) => {
@@ -31,3 +37,9 @@ export function chamIndices(): number[] {
   }
   return out;
 }
+
+const CHAM_SET = new Set<string>(CHAM_PROJECTS);
+/** True once the drop moment passes. */
+export function chamLive(): boolean { return Date.now() >= CHAM_DROP_MS; }
+/** cHam tracks stay out of shuffle, search, and folders until 9am. */
+export function isChamProject(project: string): boolean { return CHAM_SET.has(project); }
