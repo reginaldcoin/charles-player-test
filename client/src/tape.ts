@@ -47,8 +47,8 @@ const RULE_COLOR = "#ff69b4";
 const FIELD_COLOR = "#ffffff";
 
 const BANDS = 56;
-const COL_W = 2;
-const TICK_MS = 90;
+const COL_W = 3;
+const TICK_MS = 160;
 
 function colorFor(palette: Palette, v: number): string {
   const stops = palette.stops;
@@ -95,11 +95,12 @@ export class TapeRenderer {
   private playing = false;
   private reducedMotion = false;
   private history: RetainedColumn[] = [];
+  private writeCol = 0;
 
   attach(canvas: HTMLCanvasElement, getColumn: TapeColumnProvider) {
     this.canvas = canvas;
     this.getColumn = getColumn;
-    this.g = canvas.getContext("2d");
+    this.g = canvas.getContext("2d", { alpha: false, desynchronized: true });
     this.reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -108,7 +109,6 @@ export class TapeRenderer {
       this.drawPoster();
     } else {
       this.clearAll();
-      this.loop(0);
     }
   }
 
@@ -121,6 +121,13 @@ export class TapeRenderer {
       white until the first play covers it. */
   setPlaying(playing: boolean) {
     this.playing = playing;
+    if (playing && !this.reducedMotion && !this.raf) {
+      this.lastTick = 0;
+      this.raf = requestAnimationFrame(this.loop);
+    } else if (!playing && this.raf) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
   }
 
   resize() {
@@ -128,27 +135,44 @@ export class TapeRenderer {
     const g = this.g;
     if (!canvas || !g) return;
     const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const w = Math.max(2, Math.round(rect.width * dpr));
-    const h = Math.max(2, Math.round(rect.height * dpr));
+    // DPR 1 (2026-12-24 freeze fix): the tape is pixel art by design;
+    // rendering it at 1.5x only multiplied GPU work on phones.
+    const w = Math.max(2, Math.round(rect.width));
+    const h = Math.max(2, Math.round(rect.height));
     if (canvas.width !== w || canvas.height !== h) {
-      // Preserve what we can: draw old canvas into the resized one.
-      const old = document.createElement("canvas");
-      old.width = canvas.width;
-      old.height = canvas.height;
-      old.getContext("2d")?.drawImage(canvas, 0, 0);
       canvas.width = w;
       canvas.height = h;
-      g.fillStyle = PALETTE.bg;
-      g.fillRect(0, 0, w, h);
-      g.drawImage(old, 0, 0, old.width, old.height, 0, 0, w, h);
+      // Never copy the old bitmap into the new one: that self-copy is
+      // the corruption path seen on wake. Rebuild from retained data.
+      if (this.reducedMotion) this.drawPoster();
+      else if (this.history.length) this.repaint();
+      else this.clearAll();
     }
-    // Flight-recorder stamp (2026-11-15): every resize testifies to
-    // the geometry it settled on, so the next wake-wrecked tape
-    // carries its own evidence. Recorder-only; paints nothing.
     recEvent("taperesize", {
-      note: `w=${canvas.width} h=${canvas.height} dpr=${dpr}`,
+      note: `w=${canvas.width} h=${canvas.height} dpr=1`,
     });
+  }
+
+  private drawColumn(col: RetainedColumn, x: number) {
+    const canvas = this.canvas;
+    const g = this.g;
+    if (!canvas || !g) return;
+    const h = canvas.height;
+    if ("fill" in col) {
+      g.fillStyle = col.fill;
+      g.fillRect(x, 0, COL_W, h);
+      return;
+    }
+    const bandH = h / BANDS;
+    let runStart = 0;
+    for (let b = 1; b <= BANDS; b++) {
+      if (b === BANDS || col.bands[b] !== col.bands[runStart]) {
+        g.fillStyle = col.bands[runStart] ?? PALETTE.bg;
+        const y = h - b * bandH;
+        g.fillRect(x, y, COL_W, (b - runStart) * bandH + 1);
+        runStart = b;
+      }
+    }
   }
 
   /** Redraw the tapestry from the retained columns (2026-11-15, the
@@ -167,25 +191,13 @@ export class TapeRenderer {
       this.drawPoster();
       return;
     }
-    const w = canvas.width;
-    const h = canvas.height;
     g.fillStyle = FIELD_COLOR;
-    g.fillRect(0, 0, w, h);
-    const bandH = h / BANDS;
-    const cols = this.history;
-    for (let i = 0; i < cols.length; i++) {
-      const x = w - (cols.length - i) * COL_W;
-      if (x + COL_W <= 0) continue;
-      const col = cols[i] as RetainedColumn;
-      if ("fill" in col) {
-        g.fillStyle = col.fill;
-        g.fillRect(x, 0, COL_W, h);
-      } else {
-        for (let b = 0; b < BANDS; b++) {
-          g.fillStyle = col.bands[b] ?? PALETTE.bg;
-          g.fillRect(x, h - (b + 1) * bandH, COL_W, bandH + 1);
-        }
-      }
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    const cols = Math.max(1, Math.floor(canvas.width / COL_W));
+    const hist = this.history.slice(-cols);
+    for (let i = 0; i < hist.length; i++) {
+      const pos = (((this.writeCol - hist.length + i) % cols) + cols) % cols;
+      this.drawColumn(hist[i] as RetainedColumn, pos * COL_W);
     }
   }
 
@@ -196,12 +208,13 @@ export class TapeRenderer {
     const canvas = this.canvas;
     if (!canvas) return;
     this.history.push(col);
-    const cap = Math.max(1, Math.ceil(canvas.width / COL_W));
+    const cap = Math.max(1, Math.floor(canvas.width / COL_W));
     while (this.history.length > cap) this.history.shift();
   }
 
   destroy() {
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
     this.canvas = null;
     this.g = null;
   }
@@ -248,8 +261,9 @@ export class TapeRenderer {
   }
 
   private loop = (now: number) => {
+    this.raf = 0;
+    if (!this.playing || document.hidden) return;
     this.raf = requestAnimationFrame(this.loop);
-    if (document.hidden) return;
     if (now - this.lastTick < TICK_MS) return;
     this.lastTick = now;
     this.tick();
@@ -258,54 +272,39 @@ export class TapeRenderer {
   private tick() {
     const canvas = this.canvas;
     const g = this.g;
-    if (!canvas || !g) return;
-    const palette = PALETTE;
-    const w = canvas.width;
-    const h = canvas.height;
+    if (!canvas || !g || !this.playing) return;
+    const cols = Math.max(1, Math.floor(canvas.width / COL_W));
+    this.writeCol = ((this.writeCol % cols) + cols) % cols;
+    const x = this.writeCol * COL_W;
 
-    // Scroll history left by one column.
-    g.drawImage(canvas, -COL_W, 0);
-
-    const x = w - COL_W;
-
+    // Ring buffer (2026-12-24 freeze fix): each tick paints ONE new
+    // column at the write head and wraps. No full-canvas self-copy
+    // scroll (drawImage of the canvas onto itself every 90ms at
+    // DPR 1.5 was the GPU stall/corruption path on phones), no
+    // repaint of the whole tapestry, nothing for wake to wreck
+    // beyond one column. The pink head rule marks where new music
+    // lands; the oldest column sits just ahead of it.
+    let col: RetainedColumn;
     if (this.changePending) {
       this.changePending = false;
-      g.fillStyle = RULE_COLOR;
-      g.fillRect(x, 0, COL_W, h);
-      this.retain({ fill: RULE_COLOR });
-      return;
+      col = { fill: RULE_COLOR };
+    } else {
+      const column = this.getColumn();
+      if (!column) {
+        col = { fill: PALETTE.bg };
+      } else {
+        const colors: string[] = new Array<string>(BANDS);
+        for (let b = 0; b < BANDS; b++) {
+          const raw = (column[b] ?? 0) / 255;
+          colors[b] = colorFor(PALETTE, Math.pow(raw, 0.72));
+        }
+        col = { bands: colors };
+      }
     }
-
-    if (!this.playing) {
-      // Not playing: the column is field, not signal — run it white.
-      g.fillStyle = FIELD_COLOR;
-      g.fillRect(x, 0, COL_W, h);
-      this.retain({ fill: FIELD_COLOR });
-      return;
-    }
-
-    const column = this.getColumn();
-    if (!column) {
-      // Playing, but this track's fingerprint has not landed yet: the
-      // column is ground, not signal — the same dark the tape drew
-      // when no analysis existed. The music is never delayed for it.
-      g.fillStyle = palette.bg;
-      g.fillRect(x, 0, COL_W, h);
-      this.retain({ fill: palette.bg });
-      return;
-    }
-
-    const bandH = h / BANDS;
-    const colors: string[] = new Array<string>(BANDS);
-    for (let b = 0; b < BANDS; b++) {
-      const raw = (column[b] ?? 0) / 255;
-      // Gentle gamma lift so quiet passages still read on the tape.
-      const v = Math.pow(raw, 0.72);
-      const c = colorFor(palette, v);
-      colors[b] = c;
-      g.fillStyle = c;
-      g.fillRect(x, h - (b + 1) * bandH, COL_W, bandH + 1);
-    }
-    this.retain({ bands: colors });
+    this.drawColumn(col, x);
+    this.retain(col);
+    this.writeCol = (this.writeCol + 1) % cols;
+    g.fillStyle = RULE_COLOR;
+    g.fillRect(this.writeCol * COL_W, 0, 1, canvas.height);
   }
 }
