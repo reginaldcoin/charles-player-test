@@ -4,10 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="color-scheme" content="dark" />
-    <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
-         lives outside the space's routes and fails auth. -->
-    <link rel="icon" href="data:," />
-    <title>Charles Hamilton Player</title>
+    <!-- PWA install (2026-12-25): manifest + icons live in
+         client/public and are copied to dist root by the build. The
+         manifest/icon <link> tags are injected into dist/index.html
+         by standalone/build-client.mjs because Bun's HTML bundler
+         tries to resolve absolute hrefs and fails the build. iOS
+         ignores the manifest for install; it reads the
+         apple-touch-icon and the apple-mobile-web-app metas. -->
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="ZONE 00" />
+    <title>ZONE 00 — Charles Hamilton Player</title>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>

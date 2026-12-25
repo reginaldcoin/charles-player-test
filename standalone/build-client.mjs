@@ -48,4 +48,22 @@ for (const output of result.outputs) {
   }
   if (changed) await Bun.write(output.path, text);
 }
+// Copy client/public (PWA manifest, service worker, icons) to the dist
+// root untouched: installability needs them at stable unhashed paths
+// (/manifest.webmanifest, /sw.js for root scope, /icons/...).
+import { cp } from "node:fs/promises";
+await cp("./client/public", OUTDIR, { recursive: true });
+
+// Inject the PWA <link> tags into the built index.html. They cannot
+// live in client/index.html: Bun's HTML bundler tries to resolve the
+// absolute hrefs as bundle assets and fails the build.
+const indexPath = `${OUTDIR}/index.html`;
+const indexHtml = await Bun.file(indexPath).text();
+const pwaLinks = [
+  '<link rel="manifest" href="/manifest.webmanifest" />',
+  '<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />',
+  '<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />',
+].join("");
+await Bun.write(indexPath, indexHtml.replace("</head>", `${pwaLinks}</head>`));
+
 console.log(`client built -> ${OUTDIR}`);

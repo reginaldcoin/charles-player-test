@@ -46,6 +46,7 @@ import { artworkFor } from "./mediaArtwork";
 import { projectArtUrl } from "./projectArt";
 import { APP_VERSION } from "./version";
 import { chamIndices, chamLive, isChamProject } from "./cham";
+import { useInstallPrompt } from "./pwa";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -354,6 +355,103 @@ function useChamCountdown(): string {
   return `${d}D ${pad(h)}:${pad(m)}:${pad(sec)}`;
 }
 
+/** INSTALL APP on the start screen (2026-12-25): a listener asked for
+ *  a real app on the phone. Android/desktop Chrome get the native
+ *  install prompt; iPhone has no prompt to fire, so the button opens
+ *  the Share, then Add to Home Screen steps. Hidden entirely when
+ *  already running as the installed app. Top-left corner, opposite
+ *  the ZONE 00 mark, so the PRESS START stack is untouched. */
+function InstallButton() {
+  const { canPrompt, standalone, ios, promptInstall } = useInstallPrompt();
+  const [help, setHelp] = useState(false);
+  if (standalone) return null;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Install ZONE 00 as an app on this device"
+        onClick={async () => {
+          if (canPrompt) {
+            await promptInstall();
+          } else {
+            setHelp((v) => !v);
+          }
+        }}
+        className="font-pixel absolute left-5 top-5"
+        style={{
+          padding: "8px 10px",
+          background: "#000",
+          color: "#fff",
+          fontSize: 9,
+          letterSpacing: 0.5,
+          border: "2px solid #000",
+          boxShadow: "0 3px 0 #FF69B4",
+          cursor: "pointer",
+        }}
+      >
+        ⬇ INSTALL APP
+      </button>
+      {help && (
+        <div
+          className="absolute left-5 top-16 z-10"
+          style={{
+            maxWidth: "min(320px, 86vw)",
+            background: "#fff",
+            border: "3px solid #000",
+            boxShadow: "6px 6px 0 #FF69B4",
+            padding: "14px 16px",
+            textAlign: "left",
+          }}
+        >
+          <span className="font-pixel block text-[11px] leading-[1.8]">
+            PUT ZONE 00 ON YOUR HOME SCREEN
+          </span>
+          <p
+            style={{
+              fontFamily: "Arial, sans-serif",
+              fontSize: 14,
+              lineHeight: 1.55,
+              margin: "10px 0 0",
+            }}
+          >
+            {ios ? (
+              <>
+                Tap the <strong>Share</strong> button in Safari, then{" "}
+                <strong>Add to Home Screen</strong>, then{" "}
+                <strong>Add</strong>. ZONE 00 opens full screen from its
+                own icon, no browser bars.
+              </>
+            ) : (
+              <>
+                Open your browser menu and choose{" "}
+                <strong>Install app</strong> or{" "}
+                <strong>Add to Home screen</strong>. ZONE 00 opens full
+                screen from its own icon, no browser bars.
+              </>
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={() => setHelp(false)}
+            className="font-pixel"
+            style={{
+              marginTop: 12,
+              padding: "7px 12px",
+              background: "#FF69B4",
+              color: "#fff",
+              fontSize: 9,
+              border: "2px solid #000",
+              cursor: "pointer",
+            }}
+          >
+            GOT IT
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function StartScreen({
   onStart,
   chamReady,
@@ -365,6 +463,7 @@ function StartScreen({
   const countdown = useChamCountdown();
   return (
     <div className="fixed inset-0 z-50 flex w-full flex-col items-center justify-center bg-white text-black">
+      <InstallButton />
       <span className="font-pixel absolute right-5 top-5 text-[13px] sm:text-[16px]">
         ZONE 00
       </span>
