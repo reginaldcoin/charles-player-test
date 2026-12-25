@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -2261,6 +2262,12 @@ export function App() {
     setView("player");
   }, [openPlaylist, started]);
 
+  const openProject = useCallback(
+    (project: string, indices: number[]) =>
+      openPlaylist(project, "project", indices),
+    [openPlaylist],
+  );
+
   const openPlaylistEntries = useCallback(
     (
       name: string,
@@ -3562,11 +3569,7 @@ export function App() {
         </section>
 
         {view === "folders" && (
-          <Folders
-            onOpenProject={(project, indices) =>
-              openPlaylist(project, "project", indices)
-            }
-          />
+          <Folders onOpenProject={openProject} />
         )}
 
         {/* =========================== STANDINGS =========================== */}
@@ -4943,14 +4946,14 @@ interface FolderEntry {
   letter: string;
 }
 
-const FOLDER_PAGE = 60;
+const FOLDER_PAGE = 36;
 
 function folderLetter(project: string): string {
   const c = project.replace(/^[^A-Za-z0-9]+/, "").charAt(0).toUpperCase();
   return /[A-Z]/.test(c) ? c : "#";
 }
 
-function FolderCover({ entry, className }: { entry: FolderEntry; className: string }) {
+const FolderCover = memo(function FolderCover({ entry, className }: { entry: FolderEntry; className: string }) {
   const [broken, setBroken] = useState(false);
   if (!entry.art || broken) {
     return (
@@ -4965,13 +4968,85 @@ function FolderCover({ entry, className }: { entry: FolderEntry; className: stri
       alt=""
       loading="lazy"
       decoding="async"
+      fetchPriority="low"
+      width={800}
+      height={800}
       onError={() => setBroken(true)}
       className={`border-2 border-[var(--border)] object-cover ${className}`}
     />
   );
-}
+});
 
-function Folders({
+const FolderGridCard = memo(function FolderGridCard({
+  entry: f,
+  onOpenProject,
+}: {
+  entry: FolderEntry;
+  onOpenProject: (project: string, indices: number[]) => void;
+}) {
+  return (
+    <li
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 280px" }}
+    >
+      <button
+        type="button"
+        onClick={() => onOpenProject(f.project, f.indices)}
+        aria-label={`Play ${f.project}, ${f.count} songs`}
+        className="block w-full text-left active:translate-y-[2px]"
+      >
+        <span className="relative block">
+          <FolderCover entry={f} className="aspect-square w-full" />
+          <span className="font-pixel absolute bottom-2 right-2 bg-black/75 px-2 py-1 text-[10px] text-white">
+            ▶ {f.count}
+          </span>
+        </span>
+        <span className="mt-2 block break-words text-[15px] font-medium leading-snug">
+          {f.project}
+        </span>
+        <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+          {f.count} {f.count === 1 ? "song" : "songs"}
+          {f.totalSec > 0 ? ` · ${fmtTime(f.totalSec)}` : ""}
+        </span>
+      </button>
+    </li>
+  );
+});
+
+const FolderListRow = memo(function FolderListRow({
+  entry: f,
+  onOpenProject,
+}: {
+  entry: FolderEntry;
+  onOpenProject: (project: string, indices: number[]) => void;
+}) {
+  return (
+    <li
+      className="border-b border-[var(--border)] py-2"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 80px" }}
+    >
+      <button
+        type="button"
+        onClick={() => onOpenProject(f.project, f.indices)}
+        aria-label={`Play ${f.project}, ${f.count} songs`}
+        className="flex min-h-[64px] w-full items-center gap-3 text-left active:translate-y-[1px]"
+      >
+        <FolderCover entry={f} className="h-14 w-14 shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block break-words text-[16px] font-medium leading-snug">
+            {f.project}
+          </span>
+          <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+            {f.count} {f.count === 1 ? "song" : "songs"}
+            {f.totalSec > 0 ? ` · ${fmtTime(f.totalSec)}` : ""}
+          </span>
+        </span>
+        <span className="font-pixel shrink-0 text-[14px] text-[var(--accent)]">▶</span>
+      </button>
+    </li>
+  );
+});
+
+const Folders = memo(function Folders({
   onOpenProject,
 }: {
   onOpenProject: (project: string, indices: number[]) => void;
@@ -5063,7 +5138,7 @@ function Folders({
           setShown((n) => Math.min(n + FOLDER_PAGE, visible.length));
         }
       },
-      { rootMargin: "600px" },
+      { rootMargin: "400px" },
     );
     io.observe(el);
     return () => io.disconnect();
@@ -5169,53 +5244,13 @@ function Folders({
       ) : mode === "grid" ? (
         <ul className="mt-3 grid grid-cols-2 gap-3 min-[520px]:grid-cols-3 lg:grid-cols-4">
           {page.map((f) => (
-            <li key={f.project}>
-              <button
-                type="button"
-                onClick={() => onOpenProject(f.project, f.indices)}
-                aria-label={`Play ${f.project}, ${f.count} songs`}
-                className="block w-full text-left active:translate-y-[2px]"
-              >
-                <span className="relative block">
-                  <FolderCover entry={f} className="aspect-square w-full" />
-                  <span className="font-pixel absolute bottom-2 right-2 bg-black/75 px-2 py-1 text-[10px] text-white">
-                    ▶ {f.count}
-                  </span>
-                </span>
-                <span className="mt-2 block break-words text-[15px] font-medium leading-snug">
-                  {f.project}
-                </span>
-                <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
-                  {f.count} {f.count === 1 ? "song" : "songs"}
-                  {f.totalSec > 0 ? ` · ${fmtTime(f.totalSec)}` : ""}
-                </span>
-              </button>
-            </li>
+            <FolderGridCard key={f.project} entry={f} onOpenProject={onOpenProject} />
           ))}
         </ul>
       ) : (
         <ul className="mt-2">
           {page.map((f) => (
-            <li key={f.project} className="border-b border-[var(--border)] py-2">
-              <button
-                type="button"
-                onClick={() => onOpenProject(f.project, f.indices)}
-                aria-label={`Play ${f.project}, ${f.count} songs`}
-                className="flex min-h-[64px] w-full items-center gap-3 text-left active:translate-y-[1px]"
-              >
-                <FolderCover entry={f} className="h-14 w-14 shrink-0" />
-                <span className="min-w-0 flex-1">
-                  <span className="block break-words text-[16px] font-medium leading-snug">
-                    {f.project}
-                  </span>
-                  <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
-                    {f.count} {f.count === 1 ? "song" : "songs"}
-                    {f.totalSec > 0 ? ` · ${fmtTime(f.totalSec)}` : ""}
-                  </span>
-                </span>
-                <span className="font-pixel shrink-0 text-[14px] text-[var(--accent)]">▶</span>
-              </button>
-            </li>
+            <FolderListRow key={f.project} entry={f} onOpenProject={onOpenProject} />
           ))}
         </ul>
       )}
@@ -5234,7 +5269,7 @@ function Folders({
       )}
     </section>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // SEARCH — find any song in the catalog by title or project and play it.
