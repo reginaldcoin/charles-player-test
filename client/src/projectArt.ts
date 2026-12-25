@@ -1,5 +1,5 @@
 // Project cover art: covers pushed to R2 as <Project>/cover.jpg
-// beside the songs. 442 of 442 projects have art (63 from the
+// beside the songs. 443 of 443 projects have art (63 from the
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
 // 2026-12-24, minus 10 duplicate folders reconciled the same day,
 // plus 43 custom covers, 6 cHam covers, and Prodigal[.] wearing
@@ -330,6 +330,7 @@ const PROJECTS_WITH_ART = new Set<string>([
   "The Endocrine System",
   "The Evil Microchip (.m4a)",
   "The Forgotten",
+  "The God and The Descendant",
   "The Gothfather",
   "The Hamilton Quazar",
   "The Hardest Mixtape EVER Muthafcuker",
