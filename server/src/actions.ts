@@ -62,11 +62,12 @@ const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 // sessions open the track board; every other caller gets a closed door.
 const OPERATOR_CODES = ["ld.LS3qH5c", "4ACX6Obxg/"];
 
-// #cHam completion board (one week): Dec 25, 2026 9am EST to
-// Jan 1, 2027 9am EST. 125 tracks across these 12 projects; a track
-// counts once per listener when a play of it finishes (>=90% rule,
-// the same `finished` flag the score uses). Derived from the plays
-// ledger on every read, like reigns — nothing extra stored.
+// #cHam points board (one week): Dec 25, 2026 9am EST to
+// Jan 1, 2027 9am EST. Ranked by points gained on plays of the 125
+// tracks across these 12 projects (the stored per-play points, bonuses
+// included). Distinct finished tracks / completion percent ride along
+// as secondary context, and first to 100% is still crowned. Derived
+// from the plays ledger on every read, like reigns — nothing extra stored.
 const CHAM_PROJECTS = [
   "cHam is iLL vol. 1",
   "cHam is iLL vol. 2",
@@ -1524,7 +1525,7 @@ export const Actions = {
 
   getChamBoard: defineAction({
     description:
-      "Returns the #cHam completion board for the one-week race (Dec 25 9am EST to Jan 1 9am EST): listeners ranked by distinct finished #cHam tracks out of 125, with percent and the moment each reached their count. The first listener to 100% is crowned with their completion timestamp. Empty and not live before the drop moment, so nothing leaks early; frozen at the Jan 1 close.",
+      "Returns the #cHam points board for the one-week race (Dec 25 9am EST to Jan 1 9am EST): listeners ranked by points gained listening to #cHam tracks, with distinct finished tracks out of 125 and completion percent as secondary context. The first listener to 100% is crowned with their completion timestamp. Empty and not live before the drop moment, so nothing leaks early; frozen at the Jan 1 close.",
     request: z.object({}),
     response: z.object({
       live: z.boolean(),
@@ -1541,6 +1542,8 @@ export const Actions = {
           id: z.number(),
           name: z.string(),
           code: z.string(),
+          points: z.number(),
+          finishes: z.number(),
           finished: z.number(),
           percent: z.number(),
           reachedMs: z.number(),
@@ -1566,13 +1569,14 @@ export const Actions = {
           listenerId: schema.plays.listenerId,
           trackTitle: schema.plays.trackTitle,
           project: schema.plays.project,
+          points: schema.plays.points,
+          finished: schema.plays.finished,
           playedAt: schema.plays.playedAt,
           id: schema.plays.id,
         })
         .from(schema.plays)
         .where(
           and(
-            eq(schema.plays.finished, 1),
             inArray(schema.plays.project, CHAM_PROJECTS),
             gte(schema.plays.playedAt, new Date(CHAM_START_MS)),
             lt(schema.plays.playedAt, new Date(CHAM_END_MS)),
@@ -1581,6 +1585,8 @@ export const Actions = {
         .orderBy(asc(schema.plays.playedAt), asc(schema.plays.id));
       type ChamState = {
         seen: Set<string>;
+        points: number;
+        finishes: number;
         reachedMs: number;
         completeAtMs: number;
       };
@@ -1588,15 +1594,28 @@ export const Actions = {
       for (const r of rows) {
         let s = byId.get(r.listenerId);
         if (!s) {
-          s = { seen: new Set(), reachedMs: 0, completeAtMs: 0 };
+          s = {
+            seen: new Set(),
+            points: 0,
+            finishes: 0,
+            reachedMs: 0,
+            completeAtMs: 0,
+          };
           byId.set(r.listenerId, s);
         }
-        const key = `${r.project}${r.trackTitle}`;
-        if (s.seen.has(key)) continue;
-        s.seen.add(key);
-        s.reachedMs = r.playedAt.getTime();
-        if (s.seen.size >= CHAM_TOTAL && s.completeAtMs === 0) {
-          s.completeAtMs = r.playedAt.getTime();
+        if (r.points > 0) {
+          s.points = round2(s.points + r.points);
+          s.reachedMs = r.playedAt.getTime();
+        }
+        if (r.finished === 1) {
+          s.finishes += 1;
+          const key = r.project + "\u001f" + r.trackTitle;
+          if (!s.seen.has(key)) {
+            s.seen.add(key);
+            if (s.seen.size >= CHAM_TOTAL && s.completeAtMs === 0) {
+              s.completeAtMs = r.playedAt.getTime();
+            }
+          }
         }
       }
       if (byId.size === 0) return base;
@@ -1614,13 +1633,19 @@ export const Actions = {
           id,
           name: personById.get(id)?.name ?? "Unknown",
           code: personById.get(id)?.code ?? "",
+          points: s.points,
+          finishes: s.finishes,
           finished: Math.min(s.seen.size, CHAM_TOTAL),
           reachedMs: s.reachedMs,
           completeAtMs: s.completeAtMs,
         }))
+        .filter((r) => r.points > 0)
         .sort(
           (a, b) =>
-            b.finished - a.finished || a.reachedMs - b.reachedMs || a.id - b.id,
+            b.points - a.points ||
+            b.finished - a.finished ||
+            a.reachedMs - b.reachedMs ||
+            a.id - b.id,
         );
       const first = ranked
         .filter((r) => r.completeAtMs > 0)
@@ -1635,6 +1660,8 @@ export const Actions = {
           id: r.id,
           name: r.name,
           code: r.code,
+          points: r.points,
+          finishes: r.finishes,
           finished: r.finished,
           percent: Math.floor((r.finished / CHAM_TOTAL) * 100),
           reachedMs: r.reachedMs,

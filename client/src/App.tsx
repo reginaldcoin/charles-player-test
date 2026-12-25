@@ -4007,9 +4007,9 @@ function LovedRow({
 }
 
 // ---------------------------------------------------------------------------
-// #cHam STANDINGS — one-week race board (Dec 25 9am to Jan 1 9am EST):
-// distinct finished tracks out of 125, first to 100% crowned with the
-// timestamp. Pink, top of standings, empty until the drop opens.
+// #cHam STANDINGS — one-week points board (Dec 25 9am to Jan 1 9am EST):
+// ranked by points gained listening to #cHam; distinct finished tracks
+// out of 125 secondary, first to 100% crowned with the timestamp.
 // ---------------------------------------------------------------------------
 
 function fmtChamWhen(ms: number): string {
@@ -4044,8 +4044,9 @@ function ChamBoard({ identity }: { identity: Identity | null }) {
           #cHam STANDINGS
         </h2>
         <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
-          {d.total} tracks · Dec 25 9am to Jan 1 9am EST · a finish is
-          90%+ · first to 100% takes the crown
+          ranked by points gained listening to #cHam · lanes race to 100%
+          of {d.total} tracks · Dec 25 9am to Jan 1 9am EST · first to
+          100% takes the crown
         </p>
         {d.firstComplete && (
           <p className="font-pixel mt-3 text-[13px] leading-relaxed text-[var(--accent)]">
@@ -4062,10 +4063,21 @@ function ChamBoard({ identity }: { identity: Identity | null }) {
           </p>
         ) : d.listeners.length === 0 ? (
           <p className="mt-3 text-base leading-relaxed">
-            No #cHam finishes yet. First finish takes the top spot.
+            No #cHam points yet. First points take the top spot.
           </p>
         ) : (
-          <ol className="mt-2">
+          <>
+            <div
+              aria-hidden
+              className="font-data mt-3 flex justify-between pr-4 text-[10px] uppercase tracking-[0.12em] text-[var(--dim)]"
+            >
+              <span>Start</span>
+              <span>25%</span>
+              <span>50%</span>
+              <span>75%</span>
+              <span className="text-[var(--accent)]">Finish 100%</span>
+            </div>
+            <ol className="mt-1">
             {d.listeners.map((l) => (
               <li
                 key={l.id}
@@ -4093,26 +4105,67 @@ function ChamBoard({ identity }: { identity: Identity | null }) {
                       </span>
                     )}
                   </span>
-                  <span className="font-data whitespace-nowrap text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
-                    {l.finished}/{d.total} · {l.percent}%
+                  <span className="whitespace-nowrap text-right">
+                    <span className="font-pixel text-[14px] text-[var(--accent)]">
+                      {l.points.toLocaleString("en-US", {
+                        minimumFractionDigits: l.points % 1 ? 2 : 0,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      PTS
+                    </span>
+                    <span className="font-data block text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                      {l.finished}/{d.total} finished · {l.percent}%
+                    </span>
                   </span>
                 </div>
-                <div
-                  aria-hidden
-                  className="mt-1 h-[6px] w-full"
-                  style={{ background: "rgba(255,105,180,0.18)" }}
-                >
+                <div aria-hidden className="relative mt-2 h-[16px] w-full pr-4">
                   <div
-                    className="h-full"
+                    className="relative h-full w-full overflow-visible"
                     style={{
-                      width: `${l.percent}%`,
-                      background: "var(--accent)",
+                      background:
+                        "repeating-linear-gradient(90deg, rgba(255,105,180,0.16) 0 24px, rgba(255,105,180,0.07) 24px 48px)",
+                      borderTop: "1px dashed rgba(255,105,180,0.55)",
+                      borderBottom: "1px dashed rgba(255,105,180,0.55)",
+                    }}
+                  >
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${l.percent}%`,
+                        background: "var(--accent)",
+                      }}
+                    />
+                    <span
+                      className="font-pixel absolute top-1/2 text-[12px] leading-none text-white"
+                      style={{
+                        left: `calc(${l.percent}% - 5px)`,
+                        transform: "translateY(-50%)",
+                        textShadow: "1px 1px 0 #000",
+                      }}
+                    >
+                      ▶
+                    </span>
+                    {[25, 50, 75].map((tick) => (
+                      <span
+                        key={tick}
+                        className="absolute top-0 h-full w-px bg-white/50"
+                        style={{ left: `${tick}%` }}
+                      />
+                    ))}
+                  </div>
+                  <div
+                    className="absolute right-0 top-0 h-full w-4"
+                    style={{
+                      background:
+                        "repeating-conic-gradient(#fff 0% 25%, #000 0% 50%) 0 0 / 8px 8px",
+                      border: "1px solid var(--accent)",
                     }}
                   />
                 </div>
               </li>
             ))}
-          </ol>
+            </ol>
+          </>
         )}
         {d.ended && (
           <p className="font-data mt-3 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
@@ -5307,7 +5360,7 @@ function CatalogSearch({
                 <p className="font-data px-4 pt-4 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
                   Sets — play a whole project
                 </p>
-                <ol className="mt-2">
+            <ol className="mt-2">
                   {sets.map((s) => (
                     <li
                       key={s.project}
