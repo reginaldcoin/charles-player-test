@@ -497,6 +497,51 @@ function StartScreen({
       >
         {chamReady ? "▶ PLAY #cHam" : `#cHam · DEC 25 · 9AM EST · ${countdown}`}
       </button>
+      <a
+        href="https://cash.app/$1WithTheTalented"
+        target="_blank"
+        rel="noreferrer"
+        aria-label="Support the artist on Cash App"
+        className="font-pixel"
+        style={{
+          position: "absolute",
+          bottom: "6.5vh",
+          left: "50%",
+          transform: "translateX(-50%)",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 7,
+          padding: "7px 12px",
+          background: "#00D632",
+          color: "#fff",
+          fontSize: 9,
+          letterSpacing: 0.5,
+          whiteSpace: "nowrap",
+          textDecoration: "none",
+          boxShadow: "0 3px 0 #009e24",
+        }}
+      >
+        <span
+          aria-hidden
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: 16,
+            height: 16,
+            borderRadius: 4,
+            background: "#fff",
+            color: "#00D632",
+            fontFamily: "Arial, sans-serif",
+            fontSize: 13,
+            fontWeight: 800,
+            lineHeight: 1,
+          }}
+        >
+          $
+        </span>
+        SUPPORT THE ARTIST
+      </a>
       <span
         className="font-pixel absolute bottom-5 left-0 right-0 text-center text-[9px]"
         style={{ color: "#FF69B4" }}
