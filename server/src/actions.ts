@@ -62,6 +62,29 @@ const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 // sessions open the track board; every other caller gets a closed door.
 const OPERATOR_CODES = ["ld.LS3qH5c", "4ACX6Obxg/"];
 
+// #cHam completion board (one week): Dec 25, 2026 9am EST to
+// Jan 1, 2027 9am EST. 125 tracks across these 12 projects; a track
+// counts once per listener when a play of it finishes (>=90% rule,
+// the same `finished` flag the score uses). Derived from the plays
+// ledger on every read, like reigns — nothing extra stored.
+const CHAM_PROJECTS = [
+  "cHam is iLL vol. 1",
+  "cHam is iLL vol. 2",
+  "cHam is iLL vol. 3",
+  "A Royal Crashout: The Mixtape",
+  "Angel",
+  "Awkward: The Muse I See",
+  "Awkward: Sinful Sillyness",
+  "Psy Cool",
+  "Speaking of Witch.._",
+  "The Reign of Dr. Robotnik",
+  "The Voodoo Vibe Lounge 3: #CDiddy Edition",
+  "cHam.fm",
+];
+const CHAM_TOTAL = 125;
+const CHAM_START_MS = Date.UTC(2026, 11, 25, 14, 0, 0); // 9am EST
+const CHAM_END_MS = Date.UTC(2027, 0, 1, 14, 0, 0); // Jan 1, 9am EST
+
 // Site headlines dedupe on their words: several ships in a row can
 // carry the same Headline trailer, and the History feed should say
 // it once. Normalizing whitespace and case means a re-ship that only
@@ -1495,6 +1518,128 @@ export const Actions = {
           plays: totalPlays,
           minutes: totalMinutes,
         },
+      };
+    },
+  }),
+
+  getChamBoard: defineAction({
+    description:
+      "Returns the #cHam completion board for the one-week race (Dec 25 9am EST to Jan 1 9am EST): listeners ranked by distinct finished #cHam tracks out of 125, with percent and the moment each reached their count. The first listener to 100% is crowned with their completion timestamp. Empty and not live before the drop moment, so nothing leaks early; frozen at the Jan 1 close.",
+    request: z.object({}),
+    response: z.object({
+      live: z.boolean(),
+      ended: z.boolean(),
+      total: z.number(),
+      startsMs: z.number(),
+      endsMs: z.number(),
+      firstComplete: z
+        .object({ name: z.string(), code: z.string(), atMs: z.number() })
+        .nullable(),
+      listeners: z.array(
+        z.object({
+          rank: z.number(),
+          id: z.number(),
+          name: z.string(),
+          code: z.string(),
+          finished: z.number(),
+          percent: z.number(),
+          reachedMs: z.number(),
+          completeAtMs: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const now = Date.now();
+      const base = {
+        live: now >= CHAM_START_MS,
+        ended: now >= CHAM_END_MS,
+        total: CHAM_TOTAL,
+        startsMs: CHAM_START_MS,
+        endsMs: CHAM_END_MS,
+        firstComplete: null,
+        listeners: [] as never[],
+      };
+      if (now < CHAM_START_MS) return base;
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select({
+          listenerId: schema.plays.listenerId,
+          trackTitle: schema.plays.trackTitle,
+          project: schema.plays.project,
+          playedAt: schema.plays.playedAt,
+          id: schema.plays.id,
+        })
+        .from(schema.plays)
+        .where(
+          and(
+            eq(schema.plays.finished, 1),
+            inArray(schema.plays.project, CHAM_PROJECTS),
+            gte(schema.plays.playedAt, new Date(CHAM_START_MS)),
+            lt(schema.plays.playedAt, new Date(CHAM_END_MS)),
+          ),
+        )
+        .orderBy(asc(schema.plays.playedAt), asc(schema.plays.id));
+      type ChamState = {
+        seen: Set<string>;
+        reachedMs: number;
+        completeAtMs: number;
+      };
+      const byId = new Map<number, ChamState>();
+      for (const r of rows) {
+        let s = byId.get(r.listenerId);
+        if (!s) {
+          s = { seen: new Set(), reachedMs: 0, completeAtMs: 0 };
+          byId.set(r.listenerId, s);
+        }
+        const key = `${r.project}${r.trackTitle}`;
+        if (s.seen.has(key)) continue;
+        s.seen.add(key);
+        s.reachedMs = r.playedAt.getTime();
+        if (s.seen.size >= CHAM_TOTAL && s.completeAtMs === 0) {
+          s.completeAtMs = r.playedAt.getTime();
+        }
+      }
+      if (byId.size === 0) return base;
+      const people = await db
+        .select({
+          id: schema.listeners.id,
+          name: schema.listeners.name,
+          code: schema.listeners.code,
+        })
+        .from(schema.listeners)
+        .where(inArray(schema.listeners.id, [...byId.keys()]));
+      const personById = new Map(people.map((p) => [p.id, p]));
+      const ranked = [...byId.entries()]
+        .map(([id, s]) => ({
+          id,
+          name: personById.get(id)?.name ?? "Unknown",
+          code: personById.get(id)?.code ?? "",
+          finished: Math.min(s.seen.size, CHAM_TOTAL),
+          reachedMs: s.reachedMs,
+          completeAtMs: s.completeAtMs,
+        }))
+        .sort(
+          (a, b) =>
+            b.finished - a.finished || a.reachedMs - b.reachedMs || a.id - b.id,
+        );
+      const first = ranked
+        .filter((r) => r.completeAtMs > 0)
+        .sort((a, b) => a.completeAtMs - b.completeAtMs)[0];
+      return {
+        ...base,
+        firstComplete: first
+          ? { name: first.name, code: first.code, atMs: first.completeAtMs }
+          : null,
+        listeners: ranked.map((r, i) => ({
+          rank: i + 1,
+          id: r.id,
+          name: r.name,
+          code: r.code,
+          finished: r.finished,
+          percent: Math.floor((r.finished / CHAM_TOTAL) * 100),
+          reachedMs: r.reachedMs,
+          completeAtMs: r.completeAtMs,
+        })),
       };
     },
   }),

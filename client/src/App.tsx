@@ -819,9 +819,10 @@ function loadIdentity(): Identity | null {
   }
 }
 
-type View = "player" | "folders" | "standings" | "road" | "backroom" | "song";
+type View = "player" | "folders" | "standings" | "cham" | "road" | "backroom" | "song";
 
 type BoardData = ApiResponse<typeof api, "getBoard">;
+type ChamBoardData = ApiResponse<typeof api, "getChamBoard">;
 type LoveBoardData = ApiResponse<typeof api, "getLoveBoard">;
 type HistoryData = ApiResponse<typeof api, "getHistory">;
 type RoadData = ApiResponse<typeof api, "getMyRoad">;
@@ -3540,6 +3541,9 @@ export function App() {
           />
         )}
 
+        {/* ========================= #cHam STANDINGS ========================= */}
+        {view === "cham" && <ChamBoard identity={identity} />}
+
         {/* ============================= MY ROAD ============================= */}
         {view === "road" &&
           (identity && !sessionStale && !identity.guest ? (
@@ -3593,13 +3597,14 @@ export function App() {
           wears the site's lead pink */}
       <nav
         aria-label="Views"
-        className="chrome sticky bottom-0 grid grid-cols-4 border-t-4 border-[var(--border)] bg-[var(--bg)]"
+        className="chrome sticky bottom-0 grid grid-cols-5 border-t-4 border-[var(--border)] bg-[var(--bg)]"
       >
         {(
           [
             ["player", "ZONE 00"],
             ["folders", "FOLDERS"],
             ["standings", "STANDINGS"],
+            ["cham", "#cHam"],
             ["road", "MY ROAD"],
           ] as [View, string][]
         ).map(([v, label]) => (
@@ -3615,7 +3620,7 @@ export function App() {
                 : "text-[var(--text)]"
             } ${v !== "road" ? "border-r border-[var(--border)]" : ""}`}
           >
-            <span className="font-pixel text-[11px]">{label}</span>
+            <span className={`font-pixel text-[10px] ${v === "cham" && view !== v ? "text-[var(--accent)]" : ""}`}>{label}</span>
           </button>
         ))}
       </nav>
@@ -4002,6 +4007,124 @@ function LovedRow({
 }
 
 // ---------------------------------------------------------------------------
+// #cHam STANDINGS — one-week race board (Dec 25 9am to Jan 1 9am EST):
+// distinct finished tracks out of 125, first to 100% crowned with the
+// timestamp. Pink, top of standings, empty until the drop opens.
+// ---------------------------------------------------------------------------
+
+function fmtChamWhen(ms: number): string {
+  return new Date(ms).toLocaleString("en-US", {
+    timeZone: "America/New_York",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }) + " EST";
+}
+
+function ChamBoard({ identity }: { identity: Identity | null }) {
+  const cham = useQuery({
+    queryKey: ["cham-board"],
+    queryFn: () => api.getChamBoard({}),
+    refetchInterval: 30000,
+  });
+  if (!cham.data) return null;
+  const d: ChamBoardData = cham.data;
+  return (
+    <section aria-label="#cHam standings" className="pb-6">
+    <div className="px-4 pt-4">
+      <div
+        className="nes-container with-title px-4 py-3"
+        style={{ borderColor: "var(--accent)" }}
+      >
+        <h2
+          className="title column-title font-pixel text-[11px]"
+          style={{ color: "var(--accent)" }}
+        >
+          #cHam STANDINGS
+        </h2>
+        <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
+          {d.total} tracks · Dec 25 9am to Jan 1 9am EST · a finish is
+          90%+ · first to 100% takes the crown
+        </p>
+        {d.firstComplete && (
+          <p className="font-pixel mt-3 text-[13px] leading-relaxed text-[var(--accent)]">
+            FIRST TO 100%: {d.firstComplete.name}{" "}
+            <span className="font-data text-[11px] text-[var(--dim)]">
+              <TripCode code={d.firstComplete.code} /> ·{" "}
+              {fmtChamWhen(d.firstComplete.atMs)}
+            </span>
+          </p>
+        )}
+        {!d.live ? (
+          <p className="mt-3 text-base leading-relaxed">
+            The race opens at 9am EST. Nobody is on the board yet.
+          </p>
+        ) : d.listeners.length === 0 ? (
+          <p className="mt-3 text-base leading-relaxed">
+            No #cHam finishes yet. First finish takes the top spot.
+          </p>
+        ) : (
+          <ol className="mt-2">
+            {d.listeners.map((l) => (
+              <li
+                key={l.id}
+                className="border-b border-dashed border-[var(--dim)] py-2"
+              >
+                <div className="flex items-baseline gap-3">
+                  <span className="font-pixel text-[14px] text-[var(--accent)]">
+                    {l.rank}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words text-[15px] font-semibold">
+                    {l.name}{" "}
+                    <span className="font-data text-[11px] text-[var(--dim)]">
+                      <TripCode code={l.code} />
+                    </span>
+                    {identity?.id === l.id && (
+                      <span className="font-data text-[11px] uppercase tracking-[0.12em] text-[var(--accent)]">
+                        {" "}
+                        · you
+                      </span>
+                    )}
+                    {l.completeAtMs > 0 && (
+                      <span className="font-data text-[11px] uppercase tracking-[0.12em] text-[var(--accent)]">
+                        {" "}
+                        · 100% {fmtChamWhen(l.completeAtMs)}
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-data whitespace-nowrap text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                    {l.finished}/{d.total} · {l.percent}%
+                  </span>
+                </div>
+                <div
+                  aria-hidden
+                  className="mt-1 h-[6px] w-full"
+                  style={{ background: "rgba(255,105,180,0.18)" }}
+                >
+                  <div
+                    className="h-full"
+                    style={{
+                      width: `${l.percent}%`,
+                      background: "var(--accent)",
+                    }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        {d.ended && (
+          <p className="font-data mt-3 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+            Race closed Jan 1, 9am EST. Final board.
+          </p>
+        )}
+      </div>
+    </div>
+    </section>
+  );
+}
+
 // STANDINGS — the brag board. #1 crowned at poster scale; the giant rank
 // numeral is this view's one deliberate grid break.
 // ---------------------------------------------------------------------------
@@ -4071,6 +4194,7 @@ function Standings({
           </p>
         </div>
       </div>
+
 
       {data.listeners.length === 0 ? (
         <div className="px-4 py-8">
