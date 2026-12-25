@@ -407,7 +407,7 @@ const PROJECTS_WITH_ART = new Set<string>([
   // cHam covers from embedded mp3 art, 2026-12-25
   "Angel",
   "Awkward: The Muse I See",
-  "Awkward: Sinful Sillyness", // cover ripped from YouTube thumbnail, 2026-12-25
+  "Awkward: Sinful Sillyness", // official cover supplied by Doucet, 2026-12-25
   "Psy Cool",
   "Speaking of Witch.._",
   "The Reign of Dr. Robotnik",
