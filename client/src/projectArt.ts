@@ -1,7 +1,7 @@
 // Project cover art: covers pushed to R2 as <Project>/cover.jpg
-// beside the songs. 390 of 442 projects have art (63 from the
+// beside the songs. 391 of 442 projects have art (63 from the
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
-// 2026-12-24, minus 10 duplicate folders reconciled the same day); the other 44 fall back to the logo. Seven project
+// 2026-12-24, minus 10 duplicate folders reconciled the same day); the other 51 fall back to the logo. Seven project
 // names carry an ellipsis the Cloudflare API firewall rejects in a
 // key, so those covers live under covers/<slug>.jpg instead.
 
@@ -403,6 +403,7 @@ const PROJECTS_WITH_ART = new Set<string>([
   "Zombie Apocalypse",
   // cHam covers from embedded mp3 art, 2026-12-25
   "Angel",
+  "Awkward: The Muse I See",
   "Psy Cool",
   "Speaking of Witch.._",
   "The Reign of Dr. Robotnik",
