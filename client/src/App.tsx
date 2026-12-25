@@ -2281,6 +2281,31 @@ export function App() {
     [playCatalogIndex, syncSetUi],
   );
 
+  // Selecting #cHam from player home while a track is already loaded
+  // only opens the playlist window. It must not restart the drop,
+  // replace the running queue, or move the current playhead: playback
+  // changes only when a row (or another transport control) is pressed.
+  // With nothing loaded yet, the button keeps its PLAY meaning.
+  const selectChamPlaylist = useCallback(() => {
+    const indices = chamIndices();
+    if (indices.length === 0) return;
+    if (!started || currentRef.current < 0) {
+      openPlaylist("#cHam", "cham", indices);
+      return;
+    }
+    const s = setRef.current;
+    const chamQueueLive =
+      !!s && s.kind === "playlist" && s.project === "#cHam";
+    setPlaylistWin({
+      name: "#cHam",
+      source: "cham",
+      tracks: chamQueueLive ? [...s.tracks] : indices,
+    });
+    setPlaylistOpen(true);
+    if (!chamQueueLive) setPlaylistShuffled(false);
+    setView("player");
+  }, [openPlaylist, started]);
+
   const openPlaylistEntries = useCallback(
     (
       name: string,
@@ -2358,6 +2383,9 @@ export function App() {
   const shufflePlaylist = useCallback(() => {
     const s = setRef.current;
     if (!s || s.kind !== "playlist") return;
+    // A browsed playlist is not the running queue; SHUF in its window
+    // must never reshuffle some other list behind the listener's back.
+    if (!playlistWin || s.project !== playlistWin.name) return;
     const next = shuffleRemaining(s);
     setRef.current = next;
     setPlaylistShuffled(true);
@@ -2366,7 +2394,7 @@ export function App() {
     );
     syncSetUi();
     preloadIdxRef.current = -1;
-  }, [syncSetUi]);
+  }, [playlistWin, syncSetUi]);
 
   // Un-heart a row inside Your Hearts: the heart comes off and the
   // row leaves the list, the way a Winamp user deletes a row. If the
@@ -3131,12 +3159,18 @@ export function App() {
             <button
               type="button"
               disabled={chamIndices().length === 0}
-              onClick={() => openPlaylist("#cHam", "cham", chamIndices())}
-              aria-label="Play cHam, the new Charles Hamilton drop"
+              onClick={selectChamPlaylist}
+              aria-label={
+                started
+                  ? "Open the cHam playlist without interrupting playback"
+                  : "Play cHam, the new Charles Hamilton drop"
+              }
               className="nes-btn is-pink font-pixel w-full px-6 py-4 text-[14px] disabled:opacity-60 sm:text-[16px]"
             >
               {chamIndices().length > 0
-                ? "▶ PLAY cHam — THE NEW DROP, FRONT TO BACK"
+                ? started
+                  ? "▶ #cHam — OPEN PLAYLIST"
+                  : "▶ PLAY cHam — THE NEW DROP, FRONT TO BACK"
                 : `cHam · CHRISTMAS DAY · 9AM EST · ${chamCountdown}`}
             </button>
           </div>
