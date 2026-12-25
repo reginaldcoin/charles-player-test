@@ -3220,7 +3220,7 @@ export function App() {
             <canvas
               ref={canvasRef}
               aria-label="The Tape: a living spectrogram tapestry of the music as it plays"
-              className="block h-[34vh] w-full"
+              className="block h-[34vh] w-[200%] max-w-none will-change-transform"
             />
             {/* Session/score overlay: bounded on BOTH sides and clipped
                 to the panel, so at phone width the text wraps and the

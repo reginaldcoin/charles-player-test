@@ -48,7 +48,12 @@ const FIELD_COLOR = "#ffffff";
 
 const BANDS = 56;
 const COL_W = 3;
-const TICK_MS = 160;
+// Playing paints signal at this cadence; paused keeps drifting at half
+// speed, white columns entering from the right (owner's law: the tape
+// stays alive when you pause, that is the tension). It never freezes
+// while visible; only a hidden tab or reduced motion stills it.
+const TICK_MS = 120;
+const PAUSED_TICK_MS = 240;
 
 function colorFor(palette: Palette, v: number): string {
   const stops = palette.stops;
@@ -95,6 +100,15 @@ export class TapeRenderer {
   private playing = false;
   private reducedMotion = false;
   private history: RetainedColumn[] = [];
+  // Double-width scroll (2026-12-24): the canvas element is 200% of
+  // its panel and the bitmap holds two screenfuls. New columns paint
+  // into the second screenful while a CSS transform slides the whole
+  // element left one column per tick — the compositor moves it, the
+  // canvas never copies itself (that self-copy was the freeze and
+  // pink-corruption path). When the second screenful fills, the
+  // retained history repaints into the first screenful from data and
+  // the transform resets: one data repaint per screenful (~15s of
+  // play), seamless because the frame shown does not change.
   private writeCol = 0;
 
   attach(canvas: HTMLCanvasElement, getColumn: TapeColumnProvider) {
@@ -108,8 +122,22 @@ export class TapeRenderer {
     if (this.reducedMotion) {
       this.drawPoster();
     } else {
-      this.clearAll();
+      this.repaint();
+      this.startLoop();
     }
+  }
+
+  /** Columns in one visible screenful (the bitmap is two). */
+  private viewCols(): number {
+    const canvas = this.canvas;
+    if (!canvas) return 1;
+    return Math.max(1, Math.floor(canvas.width / 2 / COL_W));
+  }
+
+  private startLoop() {
+    if (this.reducedMotion || this.raf || !this.canvas) return;
+    this.lastTick = 0;
+    this.raf = requestAnimationFrame(this.loop);
   }
 
   markChange() {
@@ -117,17 +145,13 @@ export class TapeRenderer {
   }
 
   /** Playing-state gate: while not playing, new columns run white
-      instead of sampling the fingerprint. Starts false — the field is
-      white until the first play covers it. */
+      instead of sampling the fingerprint — but they keep coming, at
+      half speed. The waterfall drifting under a pause is the tension;
+      a still tape reads dead. Starts false — the field is white until
+      the first play covers it. */
   setPlaying(playing: boolean) {
     this.playing = playing;
-    if (playing && !this.reducedMotion && !this.raf) {
-      this.lastTick = 0;
-      this.raf = requestAnimationFrame(this.loop);
-    } else if (!playing && this.raf) {
-      cancelAnimationFrame(this.raf);
-      this.raf = 0;
-    }
+    this.startLoop();
   }
 
   resize() {
@@ -145,8 +169,7 @@ export class TapeRenderer {
       // Never copy the old bitmap into the new one: that self-copy is
       // the corruption path seen on wake. Rebuild from retained data.
       if (this.reducedMotion) this.drawPoster();
-      else if (this.history.length) this.repaint();
-      else this.clearAll();
+      else this.repaint();
     }
     recEvent("taperesize", {
       note: `w=${canvas.width} h=${canvas.height} dpr=1`,
@@ -191,14 +214,21 @@ export class TapeRenderer {
       this.drawPoster();
       return;
     }
+    const cols = this.viewCols();
+    // Pad with field on the left until a full screenful is retained,
+    // so the newest column always lands at the right edge.
+    while (this.history.length < cols) {
+      this.history.unshift({ fill: FIELD_COLOR });
+    }
+    this.history = this.history.slice(-cols);
     g.fillStyle = FIELD_COLOR;
     g.fillRect(0, 0, canvas.width, canvas.height);
-    const cols = Math.max(1, Math.floor(canvas.width / COL_W));
-    const hist = this.history.slice(-cols);
-    for (let i = 0; i < hist.length; i++) {
-      const pos = (((this.writeCol - hist.length + i) % cols) + cols) % cols;
-      this.drawColumn(hist[i] as RetainedColumn, pos * COL_W);
+    for (let i = 0; i < cols; i++) {
+      this.drawColumn(this.history[i] as RetainedColumn, i * COL_W);
     }
+    this.writeCol = cols;
+    canvas.style.transform = "translate3d(0px, 0, 0)";
+    this.startLoop();
   }
 
   /** Keep a painted column for repaint(): the newest COL_W slice,
@@ -208,24 +238,16 @@ export class TapeRenderer {
     const canvas = this.canvas;
     if (!canvas) return;
     this.history.push(col);
-    const cap = Math.max(1, Math.floor(canvas.width / COL_W));
+    const cap = this.viewCols();
     while (this.history.length > cap) this.history.shift();
   }
 
   destroy() {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    if (this.canvas) this.canvas.style.transform = "";
     this.canvas = null;
     this.g = null;
-  }
-
-  private clearAll() {
-    const canvas = this.canvas;
-    const g = this.g;
-    if (!canvas || !g) return;
-    // A fresh tape is all field: white until play covers it.
-    g.fillStyle = FIELD_COLOR;
-    g.fillRect(0, 0, canvas.width, canvas.height);
   }
 
   /** Designed static poster for prefers-reduced-motion: a still tapestry
@@ -235,8 +257,9 @@ export class TapeRenderer {
     const g = this.g;
     if (!canvas || !g) return;
     const palette = PALETTE;
-    const w = canvas.width;
+    const w = Math.floor(canvas.width / 2);
     const h = canvas.height;
+    canvas.style.transform = "translate3d(0px, 0, 0)";
     const bandH = h / BANDS;
     // Deterministic layered pattern — no randomness, no motion.
     for (let x = 0; x < w; x += COL_W) {
@@ -261,10 +284,10 @@ export class TapeRenderer {
   }
 
   private loop = (now: number) => {
-    this.raf = 0;
-    if (!this.playing || document.hidden) return;
     this.raf = requestAnimationFrame(this.loop);
-    if (now - this.lastTick < TICK_MS) return;
+    if (document.hidden) return;
+    const cadence = this.playing ? TICK_MS : PAUSED_TICK_MS;
+    if (now - this.lastTick < cadence) return;
     this.lastTick = now;
     this.tick();
   };
@@ -272,22 +295,23 @@ export class TapeRenderer {
   private tick() {
     const canvas = this.canvas;
     const g = this.g;
-    if (!canvas || !g || !this.playing) return;
-    const cols = Math.max(1, Math.floor(canvas.width / COL_W));
-    this.writeCol = ((this.writeCol % cols) + cols) % cols;
+    if (!canvas || !g) return;
+    const cols = this.viewCols();
+    if (this.writeCol >= cols * 2) {
+      // Second screenful full: rebuild the first from retained data
+      // and reset the slide. The visible frame is unchanged.
+      this.repaint();
+    }
     const x = this.writeCol * COL_W;
 
-    // Ring buffer (2026-12-24 freeze fix): each tick paints ONE new
-    // column at the write head and wraps. No full-canvas self-copy
-    // scroll (drawImage of the canvas onto itself every 90ms at
-    // DPR 1.5 was the GPU stall/corruption path on phones), no
-    // repaint of the whole tapestry, nothing for wake to wreck
-    // beyond one column. The pink head rule marks where new music
-    // lands; the oldest column sits just ahead of it.
     let col: RetainedColumn;
     if (this.changePending) {
       this.changePending = false;
       col = { fill: RULE_COLOR };
+    } else if (!this.playing) {
+      // Paused: field, not signal — white columns keep entering and
+      // the tapestry keeps drifting left under them. Alive, waiting.
+      col = { fill: FIELD_COLOR };
     } else {
       const column = this.getColumn();
       if (!column) {
@@ -303,8 +327,10 @@ export class TapeRenderer {
     }
     this.drawColumn(col, x);
     this.retain(col);
-    this.writeCol = (this.writeCol + 1) % cols;
-    g.fillStyle = RULE_COLOR;
-    g.fillRect(this.writeCol * COL_W, 0, 1, canvas.height);
+    this.writeCol += 1;
+    // Slide so the newest column sits at the right edge. Transform
+    // only — no bitmap copy, nothing for the GPU to stall on.
+    const slide = (this.writeCol - cols) * COL_W;
+    canvas.style.transform = `translate3d(${-slide}px, 0, 0)`;
   }
 }
