@@ -68,9 +68,10 @@ export interface InstallState {
   /** Already running as the installed app: no button at all. */
   standalone: boolean;
   ios: boolean;
-  /** Fire the native prompt. Resolves false when there is none, so
-   *  the caller can show manual instructions instead. */
-  promptInstall: () => Promise<boolean>;
+  /** Fire the native prompt. Resolves "accepted" or "dismissed"
+   *  from the user's choice, or false when there is no prompt to
+   *  fire, so the caller can show manual instructions instead. */
+  promptInstall: () => Promise<"accepted" | "dismissed" | false>;
 }
 
 export function useInstallPrompt(): InstallState {
@@ -92,8 +93,8 @@ export function useInstallPrompt(): InstallState {
       deferredPrompt = null;
       emit();
       await evt.prompt();
-      await evt.userChoice;
-      return true;
+      const choice = await evt.userChoice;
+      return choice.outcome;
     },
   };
 }

@@ -356,27 +356,114 @@ function useChamCountdown(): string {
 }
 
 /** INSTALL APP on the start screen (2026-12-25): a listener asked for
- *  a real app on the phone. Android/desktop Chrome get the native
- *  install prompt; iPhone has no prompt to fire, so the button opens
- *  the Share, then Add to Home Screen steps. Hidden entirely when
- *  already running as the installed app. Top-left corner, opposite
- *  the ZONE 00 mark, so the PRESS START stack is untouched. */
+ *  a real app on the phone. Tapping ALWAYS opens the install window
+ *  (2026-12-26, Doucet: nobody should have to guess what happens
+ *  next). Android/desktop Chrome get one big INSTALL NOW button
+ *  inside the window that fires the native prompt, with manual
+ *  menu steps as the fallback. iPhone has no prompt to fire and no
+ *  one-tap install exists there, so the window shows the three
+ *  taps as pictures: Share, Add to Home Screen, Add. Hidden
+ *  entirely when already running as the installed app. Top-left
+ *  corner, opposite the ZONE 00 mark, PRESS START stack untouched. */
+function ShareIcon() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 15V3M12 3L8 7M12 3l4 4" stroke="#007AFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" stroke="#007AFF" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function InstallStep({
+  n,
+  icon,
+  title,
+  sub,
+}: {
+  n: number;
+  icon: ReactNode;
+  title: ReactNode;
+  sub: string;
+}) {
+  return (
+    <div style={{ display: "flex", gap: 12, alignItems: "center", marginTop: 14 }}>
+      <span
+        className="font-pixel"
+        style={{
+          flex: "0 0 auto",
+          width: 30,
+          height: 30,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "#FF69B4",
+          color: "#fff",
+          border: "2px solid #000",
+          fontSize: 12,
+        }}
+      >
+        {n}
+      </span>
+      <span
+        style={{
+          flex: "0 0 auto",
+          width: 48,
+          height: 48,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "#f2f2f7",
+          border: "2px solid #000",
+        }}
+      >
+        {icon}
+      </span>
+      <span style={{ fontFamily: "Arial, sans-serif", fontSize: 15, lineHeight: 1.4 }}>
+        <strong>{title}</strong>
+        <span style={{ display: "block", color: "#444", fontSize: 13 }}>{sub}</span>
+      </span>
+    </div>
+  );
+}
+
 function InstallButton() {
   const { canPrompt, standalone, ios, promptInstall } = useInstallPrompt();
-  const [help, setHelp] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   if (standalone) return null;
+  const installNow = async () => {
+    if (busy) return;
+    if (!canPrompt) {
+      setManual(true);
+      return;
+    }
+    setBusy(true);
+    const outcome = await promptInstall();
+    setBusy(false);
+    if (outcome === "accepted") {
+      setDone(true);
+    } else {
+      // Dismissed or no prompt after all: the manual steps are the
+      // way in, show them instead of leaving a dead button.
+      setManual(true);
+    }
+  };
   return (
     <>
       <button
         type="button"
         aria-label="Install ZONE 00 as an app on this device"
-        onClick={async () => {
-          if (canPrompt) {
-            await promptInstall();
-          } else {
-            setHelp((v) => !v);
-          }
-        }}
+        onClick={() => setOpen(true)}
         className="font-pixel absolute left-5 top-5"
         style={{
           padding: "8px 10px",
@@ -391,61 +478,258 @@ function InstallButton() {
       >
         ⬇ INSTALL APP
       </button>
-      {help && (
+      {open && (
         <div
-          className="absolute left-5 top-16 z-10"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Install ZONE 00"
+          onClick={() => setOpen(false)}
           style={{
-            maxWidth: "min(320px, 86vw)",
-            background: "#fff",
-            border: "3px solid #000",
-            boxShadow: "6px 6px 0 #FF69B4",
-            padding: "14px 16px",
-            textAlign: "left",
+            position: "fixed",
+            inset: 0,
+            zIndex: 60,
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
           }}
         >
-          <span className="font-pixel block text-[11px] leading-[1.8]">
-            PUT ZONE 00 ON YOUR HOME SCREEN
-          </span>
-          <p
+          <div
+            onClick={(e) => e.stopPropagation()}
             style={{
-              fontFamily: "Arial, sans-serif",
-              fontSize: 14,
-              lineHeight: 1.55,
-              margin: "10px 0 0",
+              width: "min(380px, 94vw)",
+              maxHeight: "90dvh",
+              overflowY: "auto",
+              background: "#fff",
+              border: "3px solid #000",
+              boxShadow: "8px 8px 0 #FF69B4",
+              textAlign: "left",
             }}
           >
-            {ios ? (
-              <>
-                Tap the <strong>Share</strong> button in Safari, then{" "}
-                <strong>Add to Home Screen</strong>, then{" "}
-                <strong>Add</strong>. ZONE 00 opens full screen from its
-                own icon, no browser bars.
-              </>
-            ) : (
-              <>
-                Open your browser menu and choose{" "}
-                <strong>Install app</strong> or{" "}
-                <strong>Add to Home screen</strong>. ZONE 00 opens full
-                screen from its own icon, no browser bars.
-              </>
-            )}
-          </p>
-          <button
-            type="button"
-            onClick={() => setHelp(false)}
-            className="font-pixel"
-            style={{
-              marginTop: 12,
-              padding: "7px 12px",
-              background: "#FF69B4",
-              color: "#fff",
-              fontSize: 9,
-              border: "2px solid #000",
-              cursor: "pointer",
-            }}
-          >
-            GOT IT
-          </button>
+            {/* OS window title bar */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                background: "#FF69B4",
+                borderBottom: "3px solid #000",
+                padding: "10px 12px",
+              }}
+            >
+              <span className="font-pixel" style={{ fontSize: 11, color: "#fff" }}>
+                ⬇ INSTALL ZONE 00
+              </span>
+              <button
+                type="button"
+                aria-label="Close install window"
+                onClick={() => setOpen(false)}
+                className="font-pixel"
+                style={{
+                  width: 30,
+                  height: 30,
+                  background: "#fff",
+                  color: "#000",
+                  border: "2px solid #000",
+                  fontSize: 11,
+                  cursor: "pointer",
+                  lineHeight: 1,
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ padding: "16px 18px 18px" }}>
+              <p
+                style={{
+                  fontFamily: "Arial, sans-serif",
+                  fontSize: 14,
+                  lineHeight: 1.55,
+                  margin: 0,
+                }}
+              >
+                Put ZONE 00 on your home screen. Own icon, full screen,
+                no browser bars, no app store.
+              </p>
+              {done ? (
+                <>
+                  <p
+                    className="font-pixel"
+                    style={{ fontSize: 12, lineHeight: 1.9, marginTop: 18 }}
+                  >
+                    ✓ INSTALLING
+                  </p>
+                  <p
+                    style={{
+                      fontFamily: "Arial, sans-serif",
+                      fontSize: 14,
+                      lineHeight: 1.55,
+                      margin: "6px 0 0",
+                    }}
+                  >
+                    Look for the ZONE 00 icon on your home screen.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="font-pixel"
+                    style={{
+                      marginTop: 16,
+                      width: "100%",
+                      padding: "14px 12px",
+                      background: "#FF69B4",
+                      color: "#fff",
+                      fontSize: 12,
+                      border: "3px solid #000",
+                      boxShadow: "0 4px 0 #000",
+                      cursor: "pointer",
+                    }}
+                  >
+                    DONE
+                  </button>
+                </>
+              ) : ios ? (
+                <>
+                  <p
+                    style={{
+                      fontFamily: "Arial, sans-serif",
+                      fontSize: 14,
+                      lineHeight: 1.55,
+                      margin: "12px 0 0",
+                    }}
+                  >
+                    iPhone does not allow one-tap install. Three taps
+                    and it is yours:
+                  </p>
+                  <InstallStep
+                    n={1}
+                    icon={<ShareIcon />}
+                    title="Tap Share"
+                    sub="The square with the arrow pointing up, at the bottom of Safari."
+                  />
+                  <InstallStep
+                    n={2}
+                    icon={
+                      <span style={{ fontFamily: "Arial, sans-serif", fontSize: 24, color: "#000" }}>
+                        ＋
+                      </span>
+                    }
+                    title="Add to Home Screen"
+                    sub="Scroll down in the share sheet and tap this row."
+                  />
+                  <InstallStep
+                    n={3}
+                    icon={
+                      <span
+                        style={{
+                          fontFamily: "Arial, sans-serif",
+                          fontSize: 16,
+                          fontWeight: 700,
+                          color: "#007AFF",
+                        }}
+                      >
+                        Add
+                      </span>
+                    }
+                    title="Tap Add"
+                    sub="Top corner of the screen. ZONE 00 lands on your home screen."
+                  />
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={installNow}
+                    disabled={busy}
+                    className="font-pixel"
+                    style={{
+                      marginTop: 18,
+                      width: "100%",
+                      padding: "18px 12px",
+                      background: "#22c55e",
+                      color: "#fff",
+                      fontSize: 14,
+                      border: "3px solid #000",
+                      boxShadow: "0 5px 0 #000",
+                      cursor: busy ? "wait" : "pointer",
+                    }}
+                  >
+                    {busy ? "OPENING…" : "⬇ INSTALL NOW"}
+                  </button>
+                  {!manual && (
+                    <button
+                      type="button"
+                      onClick={() => setManual(true)}
+                      style={{
+                        marginTop: 12,
+                        width: "100%",
+                        background: "none",
+                        border: "none",
+                        fontFamily: "Arial, sans-serif",
+                        fontSize: 13,
+                        color: "#555",
+                        textDecoration: "underline",
+                        cursor: "pointer",
+                        padding: 6,
+                      }}
+                    >
+                      Button not working? Install from the browser menu
+                    </button>
+                  )}
+                  {manual && (
+                    <>
+                      <p
+                        style={{
+                          fontFamily: "Arial, sans-serif",
+                          fontSize: 14,
+                          lineHeight: 1.55,
+                          margin: "16px 0 0",
+                        }}
+                      >
+                        {canPrompt
+                          ? "No problem, the menu route always works:"
+                          : "Chrome has not offered the one-tap install yet. The menu route always works:"}
+                      </p>
+                      <InstallStep
+                        n={1}
+                        icon={
+                          <span style={{ fontFamily: "Arial, sans-serif", fontSize: 24, fontWeight: 700 }}>
+                            ⋮
+                          </span>
+                        }
+                        title="Tap the browser menu"
+                        sub="The three dots in the top corner of Chrome."
+                      />
+                      <InstallStep
+                        n={2}
+                        icon={<span style={{ fontSize: 22 }}>⬇</span>}
+                        title="Install app"
+                        sub="Or Add to Home screen, whichever your browser shows."
+                      />
+                      <InstallStep
+                        n={3}
+                        icon={
+                          <span
+                            style={{
+                              fontFamily: "Arial, sans-serif",
+                              fontSize: 15,
+                              fontWeight: 700,
+                              color: "#007AFF",
+                            }}
+                          >
+                            Install
+                          </span>
+                        }
+                        title="Confirm Install"
+                        sub="ZONE 00 lands on your home screen with its own icon."
+                      />
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </>
