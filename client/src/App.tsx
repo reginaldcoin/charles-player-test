@@ -5331,8 +5331,44 @@ interface FolderEntry {
 
 const FOLDER_PAGE = 36;
 
+// Library filing: a leading article does not file the project.
+// "The Dead Zone" sits under D, "A Shot in the Dark" under S,
+// "An Ugly Representation of Bad" under U. Display titles unchanged.
+function filingKey(project: string): string {
+  const stripped = project.replace(/^[^A-Za-z0-9]*(?:the|a|an)\s+/i, "");
+  return stripped || project;
+}
+
+function compareProjects(a: string, b: string): number {
+  return (
+    filingKey(a).localeCompare(filingKey(b), undefined, {
+      sensitivity: "base",
+      numeric: true,
+    }) || a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
+  );
+}
+
+// Search folding: punctuation and accents never block a match.
+// "dont" finds Don't, "pastel" finds Pa$tel, "#sega" finds #SEGA,
+// curly apostrophes and fullwidth slashes fold to plain forms.
+function normalizeSearch(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/['’‘]/g, "")
+    .replace(/[“”]/g, '"')
+    .replace(/／/g, "/")
+    .replace(/\$/g, "s")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 function folderLetter(project: string): string {
-  const c = project.replace(/^[^A-Za-z0-9]+/, "").charAt(0).toUpperCase();
+  const c = filingKey(project)
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .charAt(0)
+    .toUpperCase();
   return /[A-Z]/.test(c) ? c : "#";
 }
 
@@ -5494,16 +5530,16 @@ const Folders = memo(function Folders({
   }, [folders]);
 
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearch(query);
     const list = folders.filter(
       (f) =>
         (letter === "ALL" || f.letter === letter) &&
-        (!q || f.project.toLowerCase().includes(q)),
+        (!q || normalizeSearch(f.project).includes(q)),
     );
     list.sort((a, b) =>
       sort === "size"
-        ? b.count - a.count || a.project.localeCompare(b.project)
-        : a.project.localeCompare(b.project, undefined, { sensitivity: "base" }),
+        ? b.count - a.count || compareProjects(a.project, b.project)
+        : compareProjects(a.project, b.project),
     );
     return list;
   }, [folders, query, letter, sort]);
@@ -5659,7 +5695,7 @@ const Folders = memo(function Folders({
 // A function of the player, not a view of its own: it lives at the foot of
 // the player section and starts tracks through the same onPlayTrack path
 // the Recent Plays and Most Loved rows use. Title matches rank above
-// project-only matches; catalog order holds inside each rank.
+// project-only matches; project hits file library-style by project.
 //
 // Search sits behind the identity wall, gated the way the app gates its
 // other signed-in surfaces: the signed-in test is (identity &&
@@ -5707,7 +5743,7 @@ function CatalogSearch({
 }) {
   const signedIn = !!identity && !sessionStale;
   const [query, setQuery] = useState("");
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = normalizeSearch(query).split(/\s+/).filter(Boolean);
   const searching = terms.length > 0;
 
   const { results, total } = useMemo(() => {
@@ -5716,8 +5752,8 @@ function CatalogSearch({
     const projectHits: CatalogTrack[] = [];
     for (const t of CATALOG) {
       if (!chamLive() && isChamProject(t.project)) continue;
-      const title = t.title.toLowerCase();
-      const project = t.project.toLowerCase();
+      const title = normalizeSearch(t.title);
+      const project = normalizeSearch(t.project);
       if (terms.includes("talented") && TALENTED_PROJECTS.has(t.project)) {
         projectHits.push(t);
         continue;
@@ -5727,6 +5763,9 @@ function CatalogSearch({
       if (terms.every((term) => title.includes(term))) titleHits.push(t);
       else projectHits.push(t);
     }
+    // Project-only hits group by project in library filing order
+    // (stable sort keeps catalog track order inside each project).
+    projectHits.sort((a, b) => compareProjects(a.project, b.project));
     const all = [...titleHits, ...projectHits];
     return { results: all.slice(0, SEARCH_RESULT_CAP), total: all.length };
   }, [query]);
@@ -5738,7 +5777,7 @@ function CatalogSearch({
 
   // Sets: the projects the query names. A project matches when
   // every term lands in its name — the same discipline the tracks
-  // use. First-appearance catalog order, counts from the catalog.
+  // use. Library filing order, counts from the catalog.
   const sets = useMemo(() => {
     if (!searching) return [] as { project: string; count: number }[];
     const counts = new Map<string, number>();
@@ -5748,7 +5787,7 @@ function CatalogSearch({
     for (const t of CATALOG) {
       if (seen.has(t.project)) continue;
       seen.add(t.project);
-      const name = t.project.toLowerCase();
+      const name = normalizeSearch(t.project);
       if (
         (terms.includes("talented") && TALENTED_PROJECTS.has(t.project)) ||
         terms.every((term) => name.includes(term))
@@ -5756,6 +5795,7 @@ function CatalogSearch({
         found.push({ project: t.project, count: counts.get(t.project) ?? 0 });
       }
     }
+    found.sort((a, b) => compareProjects(a.project, b.project));
     return found.slice(0, SEARCH_SET_CAP);
   }, [query]);
 

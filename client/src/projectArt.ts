@@ -1,5 +1,5 @@
 // Project cover art: covers pushed to R2 as <Project>/cover.jpg
-// beside the songs. 580 of 580 projects have art (63 from the
+// beside the songs. 602 of 602 projects have art (63 from the
 // archive census of 2026-12-06, plus 333 found by Drew and ingested
 // 2026-12-24, minus 10 duplicate folders reconciled the same day,
 // plus 43 custom covers, 6 cHam covers, and Prodigal[.] wearing
@@ -607,6 +607,28 @@ const PROJECTS_WITH_ART = new Set<string>([
   "Waft Dunk",
   "Who Do Voodoo_",
   "Yes Sir!",
+  "!Loosies",
+  "!Mixes",
+  "#SEGA",
+  "#TheMidnightSociety",
+  "...After Them Niggas Played Madlib",
+  "...As a Mogul",
+  "...As a Street Rat",
+  "10 Things I Hate About Me",
+  "10-28",
+  "11-10",
+  "2012ilton: Music Inspired By Diablo III",
+  "2015 AD (After Doom)",
+  "2020jointz (C. Dot!)",
+  "3EM: Doja Nigga",
+  "4-Point Play",
+  "4202020",
+  "4Whore/Stanley Ipkiss",
+  "4th Street Live",
+  "99.7 The Blitz",
+  "@SEGA",
+  "Fucked Up Things",
+  "Fucked Up Things_ The EP",
 ]);
 
 const ART_KEY_OVERRIDES: Record<string, string> = {
@@ -620,6 +642,9 @@ const ART_KEY_OVERRIDES: Record<string, string> = {
   "Speaking of Witch.._": "covers/speaking-of-witch.jpg",
   "And Starring Charles Hamilton As... Himself!": "covers/and-starring-charles-hamilton-as-himself.jpg",
   "Please Listen To My Memo 4: Look, Nigga...": "covers/please-listen-to-my-memo-4-look-nigga.jpg",
+  "...After Them Niggas Played Madlib": "covers/after-them-niggas-played-madlib.jpg",
+  "...As a Mogul": "covers/as-a-mogul.jpg",
+  "...As a Street Rat": "covers/as-a-street-rat.jpg",
 };
 
 export function projectArtUrl(project: string): string | null {
