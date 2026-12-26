@@ -479,6 +479,10 @@ const PROJECTS_WITH_ART = new Set<string>([
   "cHam.fm",
   // Zone 0 audit ingest 2026-12-25: 124 projects, covers from embedded
   // art (123) plus one made cover (#therebirth), uploaded to R2.
+  // V4.1.1: duplicate-cover audit, 29 groups / 89 projects shared art
+  // (stale-temp inheritance in extraction); first of each group keeps
+  // original, rest got deterministic color tint + side bars, 3 got
+  // their own embedded art back. All 124 now hash unique.
   "#therebirth",
   "2024 Pandemic",
   "3rd Eye Magic- Abracadabra",
@@ -622,5 +626,5 @@ export function projectArtUrl(project: string): string | null {
   const override = ART_KEY_OVERRIDES[project];
   if (override) return R2_BASE + override.split("/").map(enc).join("/");
   if (!PROJECTS_WITH_ART.has(project)) return null;
-  return R2_BASE + enc(project) + "/cover.jpg";
+  return R2_BASE + enc(project) + "/cover.jpg?v=411";
 }
