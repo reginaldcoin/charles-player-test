@@ -47,6 +47,7 @@ import { projectArtUrl } from "./projectArt";
 import { APP_VERSION } from "./version";
 import { chamIndices, chamLive, isChamProject } from "./cham";
 import { useInstallPrompt } from "./pwa";
+import { PlaylistsPanel, AddToPlaylistPicker, type PlaylistEntry } from "./Playlists";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1124,7 +1125,7 @@ function loadIdentity(): Identity | null {
   }
 }
 
-type View = "player" | "folders" | "standings" | "cham" | "road" | "backroom" | "song";
+type View = "player" | "folders" | "standings" | "cham" | "road" | "playlists" | "backroom" | "song";
 
 type BoardData = ApiResponse<typeof api, "getBoard">;
 type ChamBoardData = ApiResponse<typeof api, "getChamBoard">;
@@ -1388,10 +1389,11 @@ export function App() {
   // edits show live); a row press on a finished list re-arms it.
   const [playlistWin, setPlaylistWin] = useState<{
     name: string;
-    source: "hearts" | "loved" | "cham" | "project";
+    source: "hearts" | "loved" | "cham" | "project" | "custom";
     tracks: number[];
   } | null>(null);
   const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [pickerTrack, setPickerTrack] = useState<PlaylistEntry | null>(null);
   const [pendingCham, setPendingCham] = useState(false);
   const [playlistShuffled, setPlaylistShuffled] = useState(false);
 
@@ -2591,7 +2593,7 @@ export function App() {
   const openPlaylist = useCallback(
     (
       name: string,
-      source: "hearts" | "loved" | "cham" | "project",
+      source: "hearts" | "loved" | "cham" | "project" | "custom",
       indices: number[],
       startPos = 0,
     ) => {
@@ -2654,7 +2656,7 @@ export function App() {
   const openPlaylistEntries = useCallback(
     (
       name: string,
-      source: "hearts" | "loved" | "cham" | "project",
+      source: "hearts" | "loved" | "cham" | "project" | "custom",
       entries: { title: string; project: string }[],
     ) => {
       const indices: number[] = [];
@@ -2693,6 +2695,18 @@ export function App() {
         "hearts",
         favorites.map((f) => ({ title: f.trackTitle, project: f.project })),
       );
+    },
+    [openPlaylistEntries],
+  );
+
+  const ensureToken = useCallback(async () => {
+    const id = identityRef.current ?? (await ensureGuest());
+    return id?.token;
+  }, [ensureGuest]);
+
+  const playCustomPlaylist = useCallback(
+    (name: string, entries: PlaylistEntry[]) => {
+      openPlaylistEntries(name, "custom", entries);
     },
     [openPlaylistEntries],
   );
@@ -3712,6 +3726,13 @@ export function App() {
                 >
                   This song&rsquo;s page →
                 </a>
+                <button
+                  type="button"
+                  onClick={() => setPickerTrack({ title: nowTrack.title, project: nowTrack.project })}
+                  className="font-data ml-4 text-[11px] uppercase tracking-[0.12em] underline underline-offset-4"
+                >
+                  + Add to playlist
+                </button>
               </p>
             )}
             {started && (
@@ -3985,6 +4006,16 @@ export function App() {
             />
           ))}
 
+        {view === "playlists" && (
+          <PlaylistsPanel
+            token={identity?.token}
+            hearts={roadLite.data?.favorites ?? []}
+            onPlay={playCustomPlaylist}
+            onPlayHearts={() => playHeartsPlaylist(roadLite.data?.favorites ?? [])}
+            ensureIdentity={ensureToken}
+          />
+        )}
+
         {/* ============================ SONG PAGE ============================ */}
         {view === "song" && (
           <SongPage
@@ -4005,6 +4036,7 @@ export function App() {
             onHeart={heartSongPage}
             onPlay={playSongPage}
             onBack={() => setView("player")}
+            onAddToPlaylist={songTrack ? () => setPickerTrack({ title: songTrack.title, project: songTrack.project }) : undefined}
           />
         )}
 
@@ -4021,7 +4053,7 @@ export function App() {
           wears the site's lead pink */}
       <nav
         aria-label="Views"
-        className="chrome sticky bottom-0 grid grid-cols-5 border-t-4 border-[var(--border)] bg-[var(--bg)]"
+        className="chrome sticky bottom-0 grid grid-cols-6 border-t-4 border-[var(--border)] bg-[var(--bg)]"
       >
         {(
           [
@@ -4030,6 +4062,7 @@ export function App() {
             ["standings", "STANDINGS"],
             ["cham", "#cHam"],
             ["road", "MY ROAD"],
+            ["playlists", "PLAYLISTS"],
           ] as [View, string][]
         ).map(([v, label]) => (
           <button
@@ -4042,9 +4075,9 @@ export function App() {
               view === v
                 ? "bg-[var(--accent)] text-white"
                 : "text-[var(--text)]"
-            } ${v !== "road" ? "border-r border-[var(--border)]" : ""}`}
+            } ${v !== "playlists" ? "border-r border-[var(--border)]" : ""}`}
           >
-            <span className={`font-pixel text-[10px] ${v === "cham" && view !== v ? "text-[var(--accent)]" : ""}`}>{label}</span>
+            <span className={`font-pixel text-[8px] sm:text-[10px] ${v === "cham" && view !== v ? "text-[var(--accent)]" : ""}`}>{label}</span>
           </button>
         ))}
       </nav>
@@ -4066,6 +4099,15 @@ export function App() {
         If the player crashes, it reports the crash anonymously so we can
         fix it. Your listening stays yours.
       </p>
+
+      {pickerTrack && (
+        <AddToPlaylistPicker
+          token={identity?.token}
+          track={pickerTrack}
+          ensureIdentity={ensureToken}
+          onClose={() => setPickerTrack(null)}
+        />
+      )}
 
       {playlistOpen && playlistWin && (
         <PlaylistWindow
@@ -4172,7 +4214,7 @@ function PlaylistWindow({
   onNext,
 }: {
   name: string;
-  source: "hearts" | "loved" | "cham" | "project";
+  source: "hearts" | "loved" | "cham" | "project" | "custom";
   tracks: number[];
   pos: number;
   nowIdx: number;
@@ -4204,6 +4246,8 @@ function PlaylistWindow({
                 ? "The whole folder, front to back. Tap a row to jump."
                 : source === "cham"
                 ? "#cHam — the new drop, front to back. Tap a row to jump."
+                : source === "custom"
+                ? "Your list, in order. Tap a row to jump."
                 : "The top 25 by hearts, in rank order. Tap a row to jump."}
           </p>
         </div>
@@ -4276,7 +4320,7 @@ function PlaylistWindow({
             ? ` · song ${pos + 1} of ${tracks.length}`
             : ""}
         </p>
-        <div className="mt-3 grid grid-cols-5 gap-2">
+        <div className="mt-3 grid grid-cols-6 gap-2">
           <button
             type="button"
             aria-label="Previous track in the list"
@@ -5969,6 +6013,7 @@ function SongPage({
   onHeart,
   onPlay,
   onBack,
+  onAddToPlaylist,
 }: {
   track: CatalogTrack | undefined;
   guest: boolean;
@@ -5978,6 +6023,7 @@ function SongPage({
   onHeart: () => void;
   onPlay: () => void;
   onBack: () => void;
+  onAddToPlaylist?: () => void;
 }) {
   const stats = useQuery({
     queryKey: ["song-stats", track?.title, track?.project],
@@ -6071,6 +6117,18 @@ function SongPage({
                 {track.title}
               </span>
             </button>
+            {onAddToPlaylist && (
+              <button
+                type="button"
+                onClick={onAddToPlaylist}
+                className="nes-btn mt-3 min-h-[48px] w-full px-4 py-2 text-left"
+              >
+                <span className="font-pixel text-[16px]">+ PLAYLIST</span>
+                <span className="font-data block text-[11px] uppercase tracking-[0.12em]">
+                  Add this song to one of your lists
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void sharePage()}

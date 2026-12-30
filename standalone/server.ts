@@ -105,6 +105,8 @@ const playsPointsType = existingTables.has("plays")
   : undefined;
 if (playsPointsType === "REAL") markApplied("0004_fractional_points.sql");
 
+if (existingTables.has("playlists")) markApplied("0012_playlists.sql");
+
 const migrationsDir = join(ROOT, "drizzle");
 for (const file of readdirSync(migrationsDir)
   .filter((f) => f.endsWith(".sql"))

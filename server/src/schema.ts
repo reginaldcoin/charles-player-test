@@ -171,3 +171,19 @@ export const favorites = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.listenerId, t.trackTitle, t.project] })],
 );
+
+// Playlists: a listener's own named lists. Hearts stay their own
+// thing (favorites) and read as the first playlist in the UI.
+export const playlists = sqliteTable("playlists", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  listenerId: integer("listener_id").notNull(),
+  name: text("name").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+export const playlistItems = sqliteTable("playlist_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  playlistId: integer("playlist_id").notNull(),
+  trackTitle: text("track_title").notNull(),
+  project: text("project").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});

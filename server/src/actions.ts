@@ -669,6 +669,8 @@ async function foldGuestInto(
     .delete(schema.favorites)
     .where(eq(schema.favorites.listenerId, guestId));
 
+  await db.update(schema.playlists).set({ listenerId: targetId }).where(eq(schema.playlists.listenerId, guestId));
+
   // Day rows: merge into the target's row for the same day when one
   // exists, otherwise hand the row over. (The replay below rewrites
   // the eligible totals from the plays themselves either way.)
@@ -2332,6 +2334,106 @@ export const Actions = {
       return { ok: true as const, count: rows[0]?.n ?? 0 };
     },
   }),
+
+  getPlaylists: defineAction({
+    description: "The signed-in listener's playlists with their tracks, oldest list first, tracks in add order.",
+    request: z.object({ token: z.string().min(1) }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), playlists: z.array(z.object({ id: z.number(), name: z.string(), tracks: z.array(z.object({ trackTitle: z.string(), project: z.string() })) })) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const listener = await resolveListener(db, args.token);
+      if (!listener) return { ok: false, error: "Not signed in.", playlists: [] };
+      const lists = await db.select().from(schema.playlists).where(eq(schema.playlists.listenerId, listener.id)).orderBy(asc(schema.playlists.id));
+      const out = [];
+      for (const l of lists) {
+        const items = await db.select().from(schema.playlistItems).where(eq(schema.playlistItems.playlistId, l.id)).orderBy(asc(schema.playlistItems.id));
+        out.push({ id: l.id, name: l.name, tracks: items.map(i => ({ trackTitle: i.trackTitle, project: i.project })) });
+      }
+      return { ok: true, error: null, playlists: out };
+    },
+  }),
+
+  createPlaylist: defineAction({
+    description: "Creates a named playlist for the signed-in listener, optionally seeded with one track.",
+    request: z.object({ token: z.string().min(1), name: z.string().trim().min(1).max(80), trackTitle: z.string().max(500).optional(), project: z.string().max(500).optional() }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), id: z.number().nullable() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const listener = await resolveListener(db, args.token);
+      if (!listener) return { ok: false, error: "Not signed in.", id: null };
+      const rows = await db.insert(schema.playlists).values({ listenerId: listener.id, name: args.name }).returning({ id: schema.playlists.id });
+      const id = rows[0]?.id ?? null;
+      if (id && args.trackTitle && args.project) await db.insert(schema.playlistItems).values({ playlistId: id, trackTitle: args.trackTitle, project: args.project });
+      ctx.invalidateQueries();
+      return { ok: true, error: null, id };
+    },
+  }),
+
+  renamePlaylist: defineAction({
+    description: "Renames one of the signed-in listener's playlists.",
+    request: z.object({ token: z.string().min(1), id: z.number().int(), name: z.string().trim().min(1).max(80) }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const listener = await resolveListener(db, args.token);
+      if (!listener) return { ok: false, error: "Not signed in." };
+      await db.update(schema.playlists).set({ name: args.name }).where(and(eq(schema.playlists.id, args.id), eq(schema.playlists.listenerId, listener.id)));
+      ctx.invalidateQueries();
+      return { ok: true, error: null };
+    },
+  }),
+
+  deletePlaylist: defineAction({
+    description: "Deletes one of the signed-in listener's playlists and its tracks.",
+    request: z.object({ token: z.string().min(1), id: z.number().int() }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const listener = await resolveListener(db, args.token);
+      if (!listener) return { ok: false, error: "Not signed in." };
+      const own = await db.select().from(schema.playlists).where(and(eq(schema.playlists.id, args.id), eq(schema.playlists.listenerId, listener.id))).limit(1);
+      if (!own[0]) return { ok: false, error: "No such playlist." };
+      await db.delete(schema.playlistItems).where(eq(schema.playlistItems.playlistId, args.id));
+      await db.delete(schema.playlists).where(eq(schema.playlists.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true, error: null };
+    },
+  }),
+
+  addToPlaylist: defineAction({
+    description: "Adds a track to one of the signed-in listener's playlists. Adding a track already on the list is a no-op.",
+    request: z.object({ token: z.string().min(1), id: z.number().int(), trackTitle: z.string().min(1).max(500), project: z.string().min(1).max(500) }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), added: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const listener = await resolveListener(db, args.token);
+      if (!listener) return { ok: false, error: "Not signed in.", added: false };
+      const own = await db.select().from(schema.playlists).where(and(eq(schema.playlists.id, args.id), eq(schema.playlists.listenerId, listener.id))).limit(1);
+      if (!own[0]) return { ok: false, error: "No such playlist.", added: false };
+      const dup = await db.select().from(schema.playlistItems).where(and(eq(schema.playlistItems.playlistId, args.id), eq(schema.playlistItems.trackTitle, args.trackTitle), eq(schema.playlistItems.project, args.project))).limit(1);
+      if (dup[0]) return { ok: true, error: null, added: false };
+      await db.insert(schema.playlistItems).values({ playlistId: args.id, trackTitle: args.trackTitle, project: args.project });
+      ctx.invalidateQueries();
+      return { ok: true, error: null, added: true };
+    },
+  }),
+
+  removeFromPlaylist: defineAction({
+    description: "Removes a track from one of the signed-in listener's playlists.",
+    request: z.object({ token: z.string().min(1), id: z.number().int(), trackTitle: z.string().min(1).max(500), project: z.string().min(1).max(500) }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const listener = await resolveListener(db, args.token);
+      if (!listener) return { ok: false, error: "Not signed in." };
+      const own = await db.select().from(schema.playlists).where(and(eq(schema.playlists.id, args.id), eq(schema.playlists.listenerId, listener.id))).limit(1);
+      if (!own[0]) return { ok: false, error: "No such playlist." };
+      await db.delete(schema.playlistItems).where(and(eq(schema.playlistItems.playlistId, args.id), eq(schema.playlistItems.trackTitle, args.trackTitle), eq(schema.playlistItems.project, args.project)));
+      ctx.invalidateQueries();
+      return { ok: true, error: null };
+    },
+  }),
+
 
   recomputeListener: defineAction({
     description:
