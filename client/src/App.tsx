@@ -48,6 +48,7 @@ import { APP_VERSION } from "./version";
 import { chamIndices, chamLive, isChamProject } from "./cham";
 import { useInstallPrompt } from "./pwa";
 import { PlaylistsPanel, AddToPlaylistPicker, type PlaylistEntry } from "./Playlists";
+import { LivePopup } from "./LivePopup";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -2834,6 +2835,44 @@ export function App() {
     }
   }, [requestWakeLock]);
 
+  // --- Charles live popup: pause the radio, resume it after ---------------
+  // Opening the live window pauses Zone audio and remembers the track and
+  // position. Closing, minimizing, or the stream ending resumes that same
+  // track at that same position, but only when it was playing before and
+  // the listener did not touch playback while the window was up: a manual
+  // play, track change, or seek during the popup cancels the resume, and
+  // a listener who had already paused stays paused.
+  const liveResumeRef = useRef<{
+    wasPlaying: boolean;
+    track: number;
+    pos: number;
+  } | null>(null);
+  const onLivePopupOpen = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) {
+      liveResumeRef.current = null;
+      return;
+    }
+    const wasPlaying = isPlayingRef.current && !audio.paused;
+    liveResumeRef.current = {
+      wasPlaying,
+      track: currentRef.current,
+      pos: audio.currentTime,
+    };
+    if (wasPlaying) audio.pause();
+  }, []);
+  const onLivePopupDismiss = useCallback(() => {
+    const snap = liveResumeRef.current;
+    liveResumeRef.current = null;
+    const audio = audioRef.current;
+    if (!snap?.wasPlaying || !audio) return;
+    if (currentRef.current !== snap.track) return;
+    if (!audio.paused) return;
+    if (Math.abs(audio.currentTime - snap.pos) > 2.5) return;
+    audio.currentTime = snap.pos;
+    void audio.play().catch(() => undefined);
+  }, []);
+
   // --- Listening clock: accumulate from the audio clock, display 1/sec --------
   useEffect(() => {
     if (!started) return;
@@ -3496,6 +3535,11 @@ export function App() {
       {!booted && (
         <StartScreen onStart={pressStart} chamReady={chamIndices().length > 0} />
       )}
+
+      {/* Charles live on YouTube: the OS window, once he is on. It waits
+          for PRESS START like everything else; the start screen is his
+          door, not an interruption surface. */}
+      <LivePopup enabled={booted} onOpen={onLivePopupOpen} onDismiss={onLivePopupDismiss} />
 
       {/* Masthead — an NES container title bar: the site's own frame */}
       <header className="px-4 pt-4">

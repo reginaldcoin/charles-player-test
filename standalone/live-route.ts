@@ -1,0 +1,183 @@
+// Charles Hamilton YouTube live watcher.
+//
+// One shared check for every listener: the player polls GET /live-status
+// once a minute, and this handler only asks YouTube when the cached answer
+// is older than CHECK_EVERY_MS. No listeners, no requests: there is no
+// timer here, a status request is what triggers a check. Kill switch:
+// ZONE_LIVE_POPUP=off in the environment.
+//
+// The source is the channel's own /live address, which answers with the
+// watch page of the current (or scheduled) stream, or the plain channel
+// page when neither exists. Live means the main player's videoDetails say
+// isLive and not isUpcoming; a scheduled stream must never trigger the
+// popup. Any failure answers offline (or the last live answer while it is
+// still fresh), never a guessed live.
+
+const LIVE_URL = "https://www.youtube.com/c/thetalentedmrhamilton/live";
+const CHECK_EVERY_MS = 3 * 60 * 1000;
+const STALE_LIVE_MS = 10 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 8000;
+
+export interface LiveStatus {
+  live: boolean;
+  videoId: string | null;
+  title: string | null;
+  checkedAt: number;
+}
+
+const OFFLINE = (checkedAt: number): LiveStatus => ({
+  live: false,
+  videoId: null,
+  title: null,
+  checkedAt,
+});
+
+/** Extract the balanced {...} JSON object starting at `start` (a '{'). */
+function extractObject(html: string, start: number): string | null {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return html.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/**
+ * Parse a channel /live page into a live status. Pure, so the fixtures in
+ * the test script exercise exactly what production runs.
+ */
+export function parseLivePage(html: string, checkedAt: number): LiveStatus {
+  // Primary: the main player's videoDetails. This is the stream the /live
+  // address resolved to, not a recommended video further down the page.
+  const marker = '"videoDetails":{';
+  const at = html.indexOf(marker);
+  if (at >= 0) {
+    const raw = extractObject(html, at + marker.length - 1);
+    if (raw) {
+      try {
+        const d = JSON.parse(raw) as {
+          videoId?: unknown;
+          title?: unknown;
+          isLive?: unknown;
+          isUpcoming?: unknown;
+        };
+        const videoId =
+          typeof d.videoId === "string" && /^[\w-]{11}$/.test(d.videoId)
+            ? d.videoId
+            : null;
+        if (d.isLive === true && d.isUpcoming !== true && videoId) {
+          // Belt and braces: when the page carries broadcast details, a
+          // scheduled stream reads isLiveNow:false there.
+          if (/"isLiveNow":false/.test(html)) return OFFLINE(checkedAt);
+          return {
+            live: true,
+            videoId,
+            title: typeof d.title === "string" ? d.title : null,
+            checkedAt,
+          };
+        }
+        // videoDetails present but not live (upcoming, ended, or a plain
+        // video): that is a definite answer, not a parse failure.
+        return OFFLINE(checkedAt);
+      } catch {
+        // fall through to the fallback
+      }
+    }
+  }
+
+  // Fallback for bot-checked pages, where the player response is withheld
+  // but the page still describes the broadcast: isLiveNow:true plus the
+  // canonical watch id. Upcoming and ended both read isLiveNow:false, and
+  // a plain channel page carries neither, so this cannot false-fire on a
+  // scheduled stream.
+  if (/"isLiveNow":true/.test(html)) {
+    const canonical = html.match(
+      /<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/,
+    );
+    if (canonical) {
+      const og = html.match(/<meta property="og:title" content="([^"]*)"/);
+      return {
+        live: true,
+        videoId: canonical[1] ?? null,
+        title: og?.[1] ? decodeEntities(og[1]) : null,
+        checkedAt,
+      };
+    }
+  }
+
+  return OFFLINE(checkedAt);
+}
+
+let cached: LiveStatus | null = null;
+let lastSuccessAt = 0;
+let inFlight: Promise<LiveStatus> | null = null;
+
+async function checkYouTube(): Promise<LiveStatus> {
+  const now = Date.now();
+  try {
+    const res = await fetch(LIVE_URL, {
+      headers: {
+        "user-agent":
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "accept-language": "en-US,en;q=0.9",
+        cookie: "SOCS=CAI",
+      },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      redirect: "follow",
+    });
+    if (!res.ok) throw new Error(`youtube ${res.status}`);
+    const html = await res.text();
+    const status = parseLivePage(html, now);
+    cached = status;
+    lastSuccessAt = now;
+    return status;
+  } catch {
+    // A failed check never invents a live. Keep serving the last live
+    // answer while it is fresh so one bad fetch does not blink the popup
+    // shut mid-stream; after that, offline.
+    if (cached?.live && now - lastSuccessAt < STALE_LIVE_MS) return cached;
+    const status = OFFLINE(now);
+    cached = status;
+    return status;
+  }
+}
+
+export async function handleLiveStatus(): Promise<Response> {
+  if (process.env.ZONE_LIVE_POPUP === "off") {
+    return Response.json(OFFLINE(Date.now()), {
+      headers: { "cache-control": "no-store" },
+    });
+  }
+  const now = Date.now();
+  if (!cached || now - cached.checkedAt >= CHECK_EVERY_MS) {
+    inFlight ??= checkYouTube().finally(() => {
+      inFlight = null;
+    });
+    await inFlight;
+  }
+  return Response.json(cached ?? OFFLINE(now), {
+    headers: { "cache-control": "no-store" },
+  });
+}

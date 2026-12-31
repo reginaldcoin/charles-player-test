@@ -18,6 +18,7 @@ import { Actions } from "../server/src/actions";
 import { handlers as privilegedHandlers } from "../server/src/privileged";
 import * as schema from "../server/src/schema";
 import { createFingerprintHandler } from "./fingerprint-route";
+import { handleLiveStatus } from "./live-route";
 import { createSongPageHandler } from "./song-route";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -290,6 +291,12 @@ Bun.serve({
       (url.pathname === "/fingerprint" || url.pathname.endsWith("/fingerprint"))
     ) {
       return handleFingerprint(url);
+    }
+    if (
+      req.method === "GET" &&
+      (url.pathname === "/live-status" || url.pathname.endsWith("/live-status"))
+    ) {
+      return handleLiveStatus();
     }
     if (url.pathname === "/actions" || url.pathname.endsWith("/actions")) {
       if (req.method !== "POST") {
