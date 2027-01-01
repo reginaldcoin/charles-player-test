@@ -62,8 +62,10 @@ const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 // sessions open the track board; every other caller gets a closed door.
 const OPERATOR_CODES = ["ld.LS3qH5c", "4ACX6Obxg/"];
 
-// #cHam points board (one week): Dec 25, 2026 9am EST to
-// Jan 1, 2027 9am EST. Ranked by points gained on plays of the 125
+// #cHam points board: opened Dec 25, 2026 9am EST. The one-week close
+// (Jan 1, 2027 9am EST) was lifted by Doucet on Jan 1: the board stays
+// up until the next major release, so the end below is a far placeholder
+// to move when that release lands. Ranked by points gained on plays of the 125
 // tracks across these 12 projects (the stored per-play points, bonuses
 // included). Distinct finished tracks / completion percent ride along
 // as secondary context, and first to 100% is still crowned. Derived
@@ -84,7 +86,7 @@ const CHAM_PROJECTS = [
 ];
 const CHAM_TOTAL = 125;
 const CHAM_START_MS = Date.UTC(2026, 11, 25, 14, 0, 0); // 9am EST
-const CHAM_END_MS = Date.UTC(2027, 0, 1, 14, 0, 0); // Jan 1, 9am EST
+const CHAM_END_MS = Date.UTC(2027, 11, 31, 14, 0, 0); // placeholder: until next major release
 
 // Site headlines dedupe on their words: several ships in a row can
 // carry the same Headline trailer, and the History feed should say
@@ -1558,7 +1560,7 @@ export const Actions = {
 
   getChamBoard: defineAction({
     description:
-      "Returns the #cHam points board for the one-week race (Dec 25 9am EST to Jan 1 9am EST): listeners ranked by points gained listening to #cHam tracks, with distinct finished tracks out of 125 and completion percent as secondary context. The first listener to 100% is crowned with their completion timestamp. Empty and not live before the drop moment, so nothing leaks early; frozen at the Jan 1 close.",
+      "Returns the #cHam points board (opened Dec 25 9am EST, stays up until the next major release): listeners ranked by points gained listening to #cHam tracks, with distinct finished tracks out of 125 and completion percent as secondary context. The first listener to 100% is crowned with their completion timestamp. Empty and not live before the drop moment, so nothing leaks early.",
     request: z.object({}),
     response: z.object({
       live: z.boolean(),

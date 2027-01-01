@@ -4557,8 +4557,8 @@ function ChamBoard({ identity }: { identity: Identity | null }) {
         </h2>
         <p className="font-data text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[var(--dim)]">
           ranked by points gained listening to #cHam · lanes race to 100%
-          of {d.total} tracks · Dec 25 9am to Jan 1 9am EST · first to
-          100% takes the crown
+          of {d.total} tracks · board stays up until the next major
+          release · first to 100% took the crown
         </p>
         {d.firstComplete && (
           <p className="font-pixel mt-3 text-[13px] leading-relaxed text-[var(--accent)]">
