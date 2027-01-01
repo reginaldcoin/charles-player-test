@@ -160,6 +160,59 @@ async function fetchLivePage(url: string): Promise<string> {
   return res.text();
 }
 
+const CHANNEL_ID = "UCVbKtDGSlrq6ro0WfmX2aZA";
+
+/**
+ * Second route when the /live pages come back bot-checked: the channel
+ * RSS feed names the newest video (a live stream heads it while it runs),
+ * and the player API says whether that video is live right now. A plain
+ * upload reads isLive absent, a scheduled stream isUpcoming, so neither
+ * can false-fire.
+ */
+async function checkViaFeed(now: number): Promise<LiveStatus | null> {
+  const feed = await fetchLivePage(
+    `https://www.youtube.com/feeds/videos.xml?channel_id=${CHANNEL_ID}`,
+  );
+  const entry = feed.match(
+    /<entry>[\s\S]*?<yt:videoId>([\w-]{11})<\/yt:videoId>[\s\S]*?<title>([^<]*)<\/title>/,
+  );
+  if (!entry) return null;
+  const [, videoId, rawTitle] = entry;
+  const res = await fetch(
+    "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        context: {
+          client: { clientName: "WEB", clientVersion: "2.20240101.00.00" },
+        },
+        videoId,
+      }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    },
+  );
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    videoDetails?: { isLive?: unknown; isUpcoming?: unknown; title?: unknown };
+  };
+  const d = data.videoDetails;
+  if (d?.isLive === true && d.isUpcoming !== true) {
+    return {
+      live: true,
+      videoId: videoId ?? null,
+      title:
+        typeof d.title === "string"
+          ? d.title
+          : rawTitle
+            ? decodeEntities(rawTitle)
+            : null,
+      checkedAt: now,
+    };
+  }
+  return OFFLINE(now);
+}
+
 async function checkYouTube(): Promise<LiveStatus> {
   const now = Date.now();
   try {
@@ -173,6 +226,17 @@ async function checkYouTube(): Promise<LiveStatus> {
         if (status.live) break;
       } catch {
         // try the next spelling
+      }
+    }
+    if (!status.live) {
+      try {
+        const viaFeed = await checkViaFeed(now);
+        if (viaFeed) {
+          answered = true;
+          status = viaFeed;
+        }
+      } catch {
+        // keep the page answer
       }
     }
     if (!answered) throw new Error("youtube unreachable");
