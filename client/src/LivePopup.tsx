@@ -21,14 +21,16 @@ interface LiveStatus {
 const SNOOZE_KEY = "zone00-live-snoozed";
 const POLL_MS = 60 * 1000;
 
-type View = "hidden" | "open" | "pill";
+type View = "hidden" | "option" | "open" | "pill";
 
 export function LivePopup({
-  enabled,
+  booted,
   onOpen,
   onDismiss,
 }: {
-  enabled: boolean;
+  /** Past PRESS START. Before that, the white start screen gets the
+      option window (LIVE NOW / WATCH NOW) instead of the stream itself. */
+  booted: boolean;
   /** The window opened: Zone audio pauses here, remembering its place. */
   onOpen: () => void;
   /** Close, minimize, or stream end: resume the radio if it was playing. */
@@ -44,9 +46,11 @@ export function LivePopup({
   const shownId = useRef<string | null>(null);
   const offlineChecks = useRef(0);
   const lastCheckedAt = useRef(0);
+  const bootedRef = useRef(booted);
+  bootedRef.current = booted;
 
   useEffect(() => {
-    if (!enabled) return;
+
     let cancelled = false;
     const poll = async () => {
       if (document.visibilityState === "hidden") return;
@@ -65,7 +69,7 @@ export function LivePopup({
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [enabled]);
+  }, []);
 
   useEffect(() => {
     if (!status) return;
@@ -84,6 +88,8 @@ export function LivePopup({
       setShown({ videoId: status.videoId, title: status.title });
       if (snoozed === status.videoId) {
         setView("hidden");
+      } else if (!bootedRef.current) {
+        setView("option");
       } else {
         setView("open");
         onOpen();
@@ -107,7 +113,11 @@ export function LivePopup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
 
-  if (!enabled || view === "hidden" || !shown) return null;
+  useEffect(() => {
+    if (booted && view === "option") setView("pill");
+  }, [booted, view]);
+
+  if (view === "hidden" || !shown) return null;
   const videoId = shown.videoId;
 
   const close = () => {
@@ -131,13 +141,43 @@ export function LivePopup({
     onOpen();
   };
 
+  if (view === "option") {
+    return (
+      <div
+        role="dialog"
+        aria-label="Charles Hamilton is live now on YouTube"
+        className="fixed left-1/2 top-1/2 z-[60] w-[min(420px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2"
+        style={{ background: "#000", border: "3px solid #fff", boxShadow: "8px 8px 0 #FF69B4" }}
+      >
+        <div className="flex items-center gap-2 px-3 py-3" style={{ background: "#FF69B4", borderBottom: "3px solid #fff" }}>
+          <span aria-hidden className="inline-block h-[10px] w-[10px] shrink-0 animate-pulse" style={{ background: "#fff" }} />
+          <span className="font-pixel text-[13px] text-white">LIVE NOW</span>
+        </div>
+        <div className="px-4 py-4">
+          <p className="font-pixel text-[12px] leading-[1.9] text-white">CHARLES IS LIVE</p>
+          {shown.title && (
+            <p className="font-data mt-2 truncate text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">{shown.title}</p>
+          )}
+          <div className="mt-4 flex gap-3">
+            <button type="button" onClick={reopen} className="font-pixel min-h-[48px] flex-1 px-3 text-[12px] text-white" style={{ background: "#FF69B4", border: "3px solid #fff", cursor: "pointer" }}>
+              WATCH NOW
+            </button>
+            <button type="button" onClick={minimize} className="font-pixel min-h-[48px] flex-1 px-3 text-[12px] text-white" style={{ background: "#000", border: "3px solid #fff", cursor: "pointer" }}>
+              LATER
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (view === "pill") {
     return (
       <button
         type="button"
         onClick={reopen}
         aria-label="Charles is live on YouTube. Open the live window."
-        className="font-pixel fixed bottom-[104px] right-3 z-40 flex min-h-[44px] items-center gap-2 px-4 text-[11px] sm:bottom-6"
+        className="font-pixel fixed bottom-[104px] right-3 z-[60] flex min-h-[44px] items-center gap-2 px-4 text-[11px] sm:bottom-6"
         style={{
           background: "#000",
           color: "#fff",
@@ -160,7 +200,7 @@ export function LivePopup({
     <div
       role="dialog"
       aria-label="Charles Hamilton live on YouTube"
-      className="fixed bottom-[104px] left-3 right-3 z-40 sm:bottom-6 sm:left-auto sm:right-6 sm:w-[420px]"
+      className="fixed left-1/2 top-1/2 z-[60] w-[min(720px,calc(100vw-16px))] -translate-x-1/2 -translate-y-1/2"
       style={{
         background: "#000",
         border: "3px solid #fff",

@@ -3536,10 +3536,10 @@ export function App() {
         <StartScreen onStart={pressStart} chamReady={chamIndices().length > 0} />
       )}
 
-      {/* Charles live on YouTube: the OS window, once he is on. It waits
-          for PRESS START like everything else; the start screen is his
-          door, not an interruption surface. */}
-      <LivePopup enabled={booted} onOpen={onLivePopupOpen} onDismiss={onLivePopupDismiss} />
+      {/* Charles live on YouTube: the white start screen serves the
+          LIVE NOW / WATCH NOW option; past PRESS START the expanded
+          window opens on its own. */}
+      <LivePopup booted={booted} onOpen={onLivePopupOpen} onDismiss={onLivePopupDismiss} />
 
       {/* Masthead — an NES container title bar: the site's own frame */}
       <header className="px-4 pt-4">
