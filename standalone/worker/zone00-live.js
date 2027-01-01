@@ -37,7 +37,8 @@ async function check() {
 }
 export default {
   async fetch(request) {
-    const status = await check();
+    let status = await check();
+    for (let i = 0; i < 2 && !status.live; i++) status = await check();
     return Response.json(status, { headers: { "cache-control": "no-store", "access-control-allow-origin": "*" } });
   },
 };

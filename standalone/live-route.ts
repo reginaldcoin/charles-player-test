@@ -23,7 +23,7 @@ const LIVE_URLS = [
   "https://m.youtube.com/c/thetalentedmrhamilton/live",
   "https://www.youtube.com/c/thetalentedmrhamilton/live",
 ];
-const CHECK_EVERY_MS = 3 * 60 * 1000;
+const CHECK_EVERY_MS = 60 * 1000;
 const STALE_LIVE_MS = 10 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 8000;
 
