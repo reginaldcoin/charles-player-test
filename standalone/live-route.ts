@@ -218,6 +218,38 @@ async function checkYouTube(): Promise<LiveStatus> {
   try {
     let status = OFFLINE(now);
     let answered = false;
+    // First route: a Cloudflare Worker on Doucet's account runs the same
+    // check from Cloudflare's network. The production host's own requests
+    // to YouTube came back bot-checked during the 2026-12-31 NYE stream
+    // while the Worker read live correctly, so it leads and the direct
+    // routes below are the fallback.
+    try {
+      const res = await fetch("https://zonezone.zone/zone00-live", {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const w = (await res.json()) as Partial<LiveStatus>;
+        answered = true;
+        status =
+          w.live === true &&
+          typeof w.videoId === "string" &&
+          /^[\w-]{11}$/.test(w.videoId)
+            ? {
+                live: true,
+                videoId: w.videoId,
+                title: typeof w.title === "string" ? w.title : null,
+                checkedAt: now,
+              }
+            : OFFLINE(now);
+        if (status.live) {
+          cached = status;
+          lastSuccessAt = now;
+          return status;
+        }
+      }
+    } catch {
+      // fall through to the direct routes
+    }
     for (const url of LIVE_URLS) {
       try {
         const html = await fetchLivePage(url);
