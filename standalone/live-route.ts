@@ -13,7 +13,16 @@
 // popup. Any failure answers offline (or the last live answer while it is
 // still fresh), never a guessed live.
 
-const LIVE_URL = "https://www.youtube.com/c/thetalentedmrhamilton/live";
+// Several spellings of the same /live address: the production host's
+// requests to the first one came back without player data during the
+// 2026-12-31 NYE stream (endpoint read offline while Charles was live),
+// so a check walks the list until one answers with a live stream.
+const LIVE_URLS = [
+  "https://www.youtube.com/@TheTalentedMrHamilton/live",
+  "https://www.youtube.com/channel/UCVbKtDGSlrq6ro0WfmX2aZA/live",
+  "https://m.youtube.com/c/thetalentedmrhamilton/live",
+  "https://www.youtube.com/c/thetalentedmrhamilton/live",
+];
 const CHECK_EVERY_MS = 3 * 60 * 1000;
 const STALE_LIVE_MS = 10 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 8000;
@@ -134,22 +143,39 @@ let cached: LiveStatus | null = null;
 let lastSuccessAt = 0;
 let inFlight: Promise<LiveStatus> | null = null;
 
+async function fetchLivePage(url: string): Promise<string> {
+  const res = await fetch(url, {
+    headers: {
+      "user-agent":
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+      accept:
+        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "accept-language": "en-US,en;q=0.9",
+      cookie: "SOCS=CAI; CONSENT=YES+cb",
+    },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    redirect: "follow",
+  });
+  if (!res.ok) throw new Error(`youtube ${res.status}`);
+  return res.text();
+}
+
 async function checkYouTube(): Promise<LiveStatus> {
   const now = Date.now();
   try {
-    const res = await fetch(LIVE_URL, {
-      headers: {
-        "user-agent":
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
-        "accept-language": "en-US,en;q=0.9",
-        cookie: "SOCS=CAI",
-      },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      redirect: "follow",
-    });
-    if (!res.ok) throw new Error(`youtube ${res.status}`);
-    const html = await res.text();
-    const status = parseLivePage(html, now);
+    let status = OFFLINE(now);
+    let answered = false;
+    for (const url of LIVE_URLS) {
+      try {
+        const html = await fetchLivePage(url);
+        answered = true;
+        status = parseLivePage(html, now);
+        if (status.live) break;
+      } catch {
+        // try the next spelling
+      }
+    }
+    if (!answered) throw new Error("youtube unreachable");
     cached = status;
     lastSuccessAt = now;
     return status;
