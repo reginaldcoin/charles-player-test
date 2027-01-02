@@ -19,6 +19,7 @@ import { handlers as privilegedHandlers } from "../server/src/privileged";
 import * as schema from "../server/src/schema";
 import { createFingerprintHandler } from "./fingerprint-route";
 import { handleLiveStatus } from "./live-route";
+import { createProjectPageHandler } from "./project-route";
 import { createSongPageHandler } from "./song-route";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -271,6 +272,7 @@ async function handleAction(req: Request): Promise<Response> {
 
 const handleFingerprint = createFingerprintHandler(dirname(DB_PATH));
 const handleSongPage = createSongPageHandler(CLIENT_DIST);
+const handleProjectPage = createProjectPageHandler(CLIENT_DIST);
 // PARKED (2026-11-15, Doucet's call): video clips are off the live
 // surface but preserved, not deleted. The render pipeline still
 // lives in server/clip.ts and its route in standalone/clip-route.ts,
@@ -306,6 +308,10 @@ Bun.serve({
     }
     if (req.method === "GET" && url.pathname.startsWith("/s/")) {
       const res = handleSongPage(url);
+      if (res) return res;
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/p/")) {
+      const res = handleProjectPage(url);
       if (res) return res;
     }
     if (url.pathname.startsWith("/clip/")) {

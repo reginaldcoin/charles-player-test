@@ -32,6 +32,14 @@ import {
   songIndexFromPath,
   songPath,
 } from "./songSlug";
+import {
+  isProjectPath,
+  projectEntry as lookupProject,
+  projectFromPath,
+  projectPath,
+  type ProjectEntry,
+} from "./projectSlug";
+import { storeUrlForProject } from "./storeLink";
 import { judgeResume, RESUME_KEY, type ResumeSave } from "./resume";
 import {
   recBoot,
@@ -1126,7 +1134,7 @@ function loadIdentity(): Identity | null {
   }
 }
 
-type View = "player" | "folders" | "standings" | "cham" | "road" | "playlists" | "backroom" | "song";
+type View = "player" | "folders" | "standings" | "cham" | "road" | "playlists" | "backroom" | "song" | "project";
 
 type BoardData = ApiResponse<typeof api, "getBoard">;
 type ChamBoardData = ApiResponse<typeof api, "getChamBoard">;
@@ -1145,12 +1153,20 @@ export function App() {
   // A cold open on a song address (/s/<slug>) lands on that song's page,
   // not the player home: the boot view and the boot song both read the
   // path the page was served under. An unresolvable slug still opens
-  // the song view, which renders its own "not here" state.
+  // the song view, which renders its own "not here" state. A project
+  // address (/p/<slug>) boots the same way, onto the project page.
   const [view, setView] = useState<View>(() =>
-    isSongPath(window.location.pathname) ? "song" : "player",
+    isSongPath(window.location.pathname)
+      ? "song"
+      : isProjectPath(window.location.pathname)
+        ? "project"
+        : "player",
   );
   const [songIdx, setSongIdx] = useState<number>(() =>
     songIndexFromPath(window.location.pathname),
+  );
+  const [projectEntry, setProjectEntry] = useState<ProjectEntry | undefined>(
+    () => projectFromPath(window.location.pathname),
   );
   const [identity, setIdentity] = useState<Identity | null>(loadIdentity);
   const [roomMode, setRoomMode] = useState(false);
@@ -1479,42 +1495,61 @@ export function App() {
     setView("song");
   }, []);
 
-  // The address bar follows the song view: a song page is a real,
-  // copyable address, and leaving the view restores the plain root.
+  const openProjectPage = useCallback((project: string) => {
+    setProjectEntry(lookupProject(project));
+    setView("project");
+  }, []);
+
+  // The address bar follows the song and project views: each page is
+  // a real, copyable address, and leaving the view restores the
+  // plain root.
   useEffect(() => {
     const path = window.location.pathname;
     if (view === "song" && songIdx >= 0) {
       const target = songPath(songIdx);
       if (path !== target) window.history.pushState(null, "", target);
-    } else if (view !== "song" && isSongPath(path)) {
+    } else if (view === "project" && projectEntry) {
+      const target = projectPath(projectEntry.project);
+      if (path !== target) window.history.pushState(null, "", target);
+    } else if (
+      view !== "song" &&
+      view !== "project" &&
+      (isSongPath(path) || isProjectPath(path))
+    ) {
       window.history.pushState(null, "", "/");
     }
-  }, [view, songIdx]);
+  }, [view, songIdx, projectEntry]);
 
-  // Back/forward across song addresses re-opens what the address names.
+  // Back/forward across song and project addresses re-opens what
+  // the address names.
   useEffect(() => {
     const onPop = () => {
       const path = window.location.pathname;
       if (isSongPath(path)) {
         setSongIdx(songIndexFromPath(path));
         setView("song");
+      } else if (isProjectPath(path)) {
+        setProjectEntry(projectFromPath(path));
+        setView("project");
       } else {
-        setView((v) => (v === "song" ? "player" : v));
+        setView((v) => (v === "song" || v === "project" ? "player" : v));
       }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  // The tab names the song while its page is open (the served share
-  // metadata already does for cold opens; this keeps in-app arrivals
-  // honest too).
+  // The tab names the song or project while its page is open (the
+  // served share metadata already does for cold opens; this keeps
+  // in-app arrivals honest too).
   useEffect(() => {
     document.title =
       view === "song" && songTrack
         ? `${songTrack.title} — Charles Hamilton · ${songTrack.project}`
-        : "Charles Hamilton Player";
-  }, [view, songTrack]);
+        : view === "project" && projectEntry
+          ? `${projectEntry.project} — Charles Hamilton`
+          : "Charles Hamilton Player";
+  }, [view, songTrack, projectEntry]);
 
   // --- Wake lock ---------------------------------------------------------------
   const requestWakeLock = useCallback(async () => {
@@ -3458,6 +3493,22 @@ export function App() {
     }
   }, [songIdx, playCatalogIndex, ensureGuest]);
 
+  // PLAY on a project page runs the project front to back through
+  // the same playlist machine a folder tap uses. A visitor with no
+  // identity yet gets their guest account opened first, like the
+  // song page's PLAY.
+  const playProjectPage = useCallback(() => {
+    if (!projectEntry) return;
+    const run = () => openProject(projectEntry.project, projectEntry.indices);
+    if (identityRef.current) {
+      run();
+    } else {
+      void ensureGuest().then((id) => {
+        if (id) run();
+      });
+    }
+  }, [projectEntry, openProject, ensureGuest]);
+
   // The song page's heart: the toggle itself, under whatever identity
   // the device holds (a guest's hearts save to the guest and merge
   // when the name is claimed).
@@ -4080,7 +4131,19 @@ export function App() {
             onHeart={heartSongPage}
             onPlay={playSongPage}
             onBack={() => setView("player")}
+            onOpenProject={openProjectPage}
             onAddToPlaylist={songTrack ? () => setPickerTrack({ title: songTrack.title, project: songTrack.project }) : undefined}
+          />
+        )}
+
+        {/* =========================== PROJECT PAGE =========================== */}
+        {view === "project" && (
+          <ProjectPage
+            entry={projectEntry}
+            guest={!identity || !!identity.guest}
+            onPlay={playProjectPage}
+            onOpenSong={openSong}
+            onBack={() => setView("player")}
           />
         )}
 
@@ -6057,6 +6120,7 @@ function SongPage({
   onHeart,
   onPlay,
   onBack,
+  onOpenProject,
   onAddToPlaylist,
 }: {
   track: CatalogTrack | undefined;
@@ -6067,6 +6131,7 @@ function SongPage({
   onHeart: () => void;
   onPlay: () => void;
   onBack: () => void;
+  onOpenProject: (project: string) => void;
   onAddToPlaylist?: () => void;
 }) {
   const stats = useQuery({
@@ -6118,7 +6183,16 @@ function SongPage({
         {track ? (
           <>
             <p className="font-data mt-2 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
-              {track.project}
+              <a
+                href={projectPath(track.project)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenProject(track.project);
+                }}
+                className="underline underline-offset-4"
+              >
+                {track.project}
+              </a>
             </p>
             <h2 className="font-pixel mt-3 break-words text-[30px] leading-[1.15] sm:text-[44px]">
               {track.title.toUpperCase()}
@@ -6212,6 +6286,195 @@ function SongPage({
           <>
             <p className="mt-3 text-base leading-relaxed">
               That song is not in the catalog.
+            </p>
+            <p className="mt-4">
+              <button
+                type="button"
+                onClick={onBack}
+                className="font-data text-[11px] uppercase tracking-[0.12em] underline underline-offset-4"
+              >
+                ← The player
+              </button>
+            </p>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// PROJECT PAGE — one catalog project's own address (/p/<slug>): cover,
+// tracklist, play front to back, share. The song page's sibling; the
+// hard-copy buy button appears only once the megastore link is wired
+// in storeLink.ts.
+// ---------------------------------------------------------------------------
+
+function ProjectPage({
+  entry,
+  guest,
+  onPlay,
+  onOpenSong,
+  onBack,
+}: {
+  entry: ProjectEntry | undefined;
+  guest: boolean;
+  onPlay: () => void;
+  onOpenSong: (idx: number) => void;
+  onBack: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [artBroken, setArtBroken] = useState(false);
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard refused: the address bar still holds the link.
+    }
+  };
+  const sharePage = async () => {
+    if (!entry) return;
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: `${entry.project} · Charles Hamilton`,
+          url: window.location.href,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        // Share refused for another reason: fall through to the copy.
+      }
+    }
+    await copyLink();
+  };
+
+  const art = entry ? projectArtUrl(entry.project) : null;
+  const storeUrl = entry ? storeUrlForProject(entry.slug) : null;
+  const totalSec = entry
+    ? entry.indices.reduce((sum, i) => sum + (CATALOG[i]?.durationSec ?? 0), 0)
+    : 0;
+
+  return (
+    <section aria-label="Project page" className="px-4 pt-4">
+      <div className="nes-container with-title px-5 pb-6 pt-4">
+        <p className="title font-pixel text-[11px]">PROJECT</p>
+        {entry ? (
+          <>
+            <p className="font-data mt-2 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+              Charles Hamilton · {entry.indices.length}{" "}
+              {entry.indices.length === 1 ? "track" : "tracks"}
+              {totalSec > 0 ? ` · ${fmtTime(totalSec)}` : ""}
+            </p>
+            <h2 className="font-pixel mt-3 break-words text-[30px] leading-[1.15] sm:text-[44px]">
+              {entry.project.toUpperCase()}
+            </h2>
+            <div className="mt-6 flex justify-center">
+              {art && !artBroken ? (
+                <img
+                  src={art}
+                  alt={`${entry.project} cover art`}
+                  onError={() => setArtBroken(true)}
+                  className="aspect-square w-full max-w-[420px] border-2 border-[var(--border)] object-cover"
+                />
+              ) : (
+                <div className="flex aspect-square w-full max-w-[420px] items-center justify-center border-2 border-[var(--border)]">
+                  <PixelSkull grid={44} className="h-24 w-24" />
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onPlay}
+              className="nes-btn is-pink mt-6 min-h-[56px] w-full px-4 py-3 text-left"
+            >
+              <span className="font-pixel text-[20px]">▶ PLAY PROJECT</span>
+              <span className="font-data block text-[11px] uppercase tracking-[0.12em]">
+                {entry.project}, front to back
+              </span>
+            </button>
+            {storeUrl && (
+              <a
+                href={storeUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="nes-btn mt-3 block min-h-[48px] w-full px-4 py-2 text-left"
+              >
+                <span className="font-pixel text-[16px]">BUY HARD COPY</span>
+                <span className="font-data block text-[11px] uppercase tracking-[0.12em]">
+                  Own {entry.project}
+                </span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => void sharePage()}
+              className="nes-btn mt-3 min-h-[48px] w-full px-4 py-2 text-left"
+            >
+              <span className="font-pixel text-[16px]">SHARE</span>
+              <span className="font-data block text-[11px] uppercase tracking-[0.12em]">
+                {copied
+                  ? "Link copied"
+                  : "This project, as a link. Send it anywhere."}
+              </span>
+            </button>
+            {guest && (
+              <p className="font-data mt-3 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                Listening as a guest — your plays count. Claim a name to
+                lock them in.
+              </p>
+            )}
+            <ol className="mt-6 border-t border-[var(--border)]">
+              {entry.indices.map((idx, pos) => {
+                const t = CATALOG[idx];
+                if (!t) return null;
+                return (
+                  <li key={idx} className="border-b border-[var(--border)]">
+                    <a
+                      href={songPath(idx)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onOpenSong(idx);
+                      }}
+                      className="flex min-h-[48px] items-baseline gap-3 px-1 py-3"
+                    >
+                      <span className="font-data shrink-0 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                        {pos + 1}
+                      </span>
+                      <span className="min-w-0 flex-1 break-words text-base leading-snug">
+                        {t.title}
+                      </span>
+                      <span className="font-data shrink-0 text-[11px] uppercase tracking-[0.12em] text-[var(--dim)]">
+                        {t.durationSec ? fmtTime(t.durationSec) : "--:--"}
+                      </span>
+                    </a>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="mt-6 flex items-center justify-between border-t border-[var(--border)] pt-4">
+              <button
+                type="button"
+                onClick={onBack}
+                className="font-data text-[11px] uppercase tracking-[0.12em] underline underline-offset-4"
+              >
+                ← The player
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyLink()}
+                className="font-data text-[11px] uppercase tracking-[0.12em] underline underline-offset-4"
+              >
+                {copied ? "Link copied" : "Copy link"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mt-3 text-base leading-relaxed">
+              That project is not in the catalog.
             </p>
             <p className="mt-4">
               <button
